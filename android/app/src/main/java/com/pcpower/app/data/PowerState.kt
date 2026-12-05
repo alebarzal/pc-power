@@ -41,6 +41,8 @@ data class PowerState(
      * no se sabe si está encendido o apagado.
      */
     val away: Boolean = false,
+    /** Widget/tile: comprobando el estado antes de decidir (se ve el anillo girando). */
+    val checking: Boolean = false,
 ) {
     val confirmingOff: Boolean get() = confirmOffUntil > System.currentTimeMillis()
 }

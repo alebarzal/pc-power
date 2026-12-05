@@ -14,7 +14,10 @@ import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.compose.ui.unit.Dp
 import androidx.glance.LocalContext
+import androidx.glance.LocalSize
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -45,8 +48,14 @@ import com.pcpower.app.power.PowerController
 import com.pcpower.app.ui.NeuRenderer
 import com.pcpower.app.work.RefreshWorker
 
-/** Widget 2x2 con el mismo botón que la app, en versión estática. */
+/**
+ * Widget con el mismo botón que la app. A 1x1 parece el icono de una app (botón
+ * redondo y estado debajo); más grande, una tarjeta con nombre y estado.
+ */
 class PowerWidget : GlanceAppWidget() {
+
+    // Se dibuja para el tamaño real, para elegir entre icono y tarjeta.
+    override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val initialState = StateStore.get(context)
@@ -67,6 +76,7 @@ class PowerWidget : GlanceAppWidget() {
         val status = when {
             !config.isConfigured -> "Toca para configurar"
             visual == WidgetVisual.CONFIRM -> "¿Apagar? Toca otra vez"
+            visual == WidgetVisual.CHECKING -> "Comprobando…"
             state.transition == Transition.STARTING -> "Encendiendo…"
             state.transition == Transition.STOPPING -> config.offAction.progress
             state.error != null -> state.error
@@ -74,6 +84,11 @@ class PowerWidget : GlanceAppWidget() {
             state.online == false && state.away -> "Fuera de casa"
             state.online == false -> "Apagado"
             else -> "Sin comprobar"
+        }
+        val size = LocalSize.current
+        if (size.width < 100.dp || size.height < 100.dp) {
+            IconContent(visual, dark, config, status, size.width.coerceAtMost(size.height))
+            return
         }
         val textColor = ColorProvider(day = Color(0xFF2B3038), night = Color(0xFFE6E8EC))
         val subColor = when {
@@ -113,13 +128,50 @@ class PowerWidget : GlanceAppWidget() {
         }
     }
 
+    /** Versión 1x1: botón redondo como un icono y una línea de texto como su nombre. */
+    @Composable
+    private fun IconContent(visual: WidgetVisual, dark: Boolean, config: PcConfig, status: String, side: Dp) {
+        val context = LocalContext.current
+        // Texto corto, en blanco como los nombres de las apps del escritorio.
+        val label = when {
+            !config.isConfigured -> "PC Power"
+            visual == WidgetVisual.CONFIRM -> "¿Apagar?"
+            else -> status
+        }
+        val iconSize = (side - 22.dp).coerceIn(36.dp, 64.dp)
+        Column(
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .clickable(actionRunCallback<WidgetTapAction>()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Image(
+                provider = ImageProvider(renderIcon(context, visual, dark)),
+                contentDescription = "${config.displayName}: $status",
+                modifier = GlanceModifier.size(iconSize),
+            )
+            Spacer(GlanceModifier.height(4.dp))
+            Text(
+                text = label,
+                maxLines = 1,
+                style = TextStyle(
+                    color = ColorProvider(day = Color.White, night = Color.White),
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                ),
+            )
+        }
+    }
+
     enum class WidgetVisual {
-        OFF, ON, BUSY_ON, BUSY_OFF, CONFIRM;
+        OFF, ON, BUSY_ON, BUSY_OFF, CONFIRM, CHECKING;
 
         companion object {
             fun of(s: PowerState) = when {
                 s.transition == Transition.STARTING -> BUSY_ON
                 s.transition == Transition.STOPPING -> BUSY_OFF
+                s.checking -> CHECKING
                 s.online == true && s.confirmingOff -> CONFIRM
                 s.online == true -> ON
                 else -> OFF
@@ -135,7 +187,31 @@ class PowerWidget : GlanceAppWidget() {
         val size = (half * 2).toInt()
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val pal = if (dark) NeuRenderer.Dark else NeuRenderer.Light
-        val params = when (visual) {
+        NeuRenderer.draw(Canvas(bmp), half, half, radius, u, params(visual, pal), pal)
+        return bmp
+    }
+
+    /** El botón dentro de un círculo de fondo, como el icono de una app. */
+    private fun renderIcon(context: Context, visual: WidgetVisual, dark: Boolean): Bitmap {
+        val u = context.resources.displayMetrics.density * 0.42f
+        val radius = 70 * u
+        // Anillo exterior (radius + 17u) más un poco de aire.
+        val half = radius + 30 * u
+        val size = (half * 2).toInt()
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val pal = if (dark) NeuRenderer.Dark else NeuRenderer.Light
+        val canvas = Canvas(bmp)
+        val bg = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = pal.base }
+        canvas.drawCircle(half, half, half, bg)
+        // Recorta las sombras al círculo para que no se salgan del icono.
+        val clip = android.graphics.Path().apply { addCircle(half, half, half, android.graphics.Path.Direction.CW) }
+        canvas.clipPath(clip)
+        NeuRenderer.draw(canvas, half, half, radius, u, params(visual, pal), pal)
+        return bmp
+    }
+
+    private fun params(visual: WidgetVisual, pal: NeuRenderer.Palette): NeuRenderer.Params {
+        return when (visual) {
             WidgetVisual.OFF -> NeuRenderer.Params()
             WidgetVisual.ON -> NeuRenderer.Params(depth = 1f, scale = 0.94f, glow = 1f)
             WidgetVisual.BUSY_ON -> NeuRenderer.Params(depth = 1f, scale = 0.94f, glow = 0.35f,
@@ -144,9 +220,9 @@ class PowerWidget : GlanceAppWidget() {
                 busyAngle = -90f, busyColor = pal.amber)
             WidgetVisual.CONFIRM -> NeuRenderer.Params(depth = 1f, scale = 0.94f, glow = 0.6f,
                 hold = 1f, holdColor = pal.red)
+            WidgetVisual.CHECKING -> NeuRenderer.Params(depth = 0.5f, scale = 0.97f, glow = 0.2f,
+                busyAngle = -90f, busyColor = pal.iconOff)
         }
-        NeuRenderer.draw(Canvas(bmp), half, half, radius, u, params, pal)
-        return bmp
     }
 }
 

@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.4.0",
+    "code": 5,
+    "date": "2026-12-05",
+    "items": [
+      "Widget del tamaño de una app (1x1): un botón redondo con el estado debajo, para ponerlo entre tus apps. Si lo agrandas se ve como antes.",
+      "El widget responde al instante: encender ya no espera a comprobar el estado, y el «¿Apagar?» aparece en el acto.",
+      "Tras encender o apagar, el estado se confirma antes (cada 3 segundos)."
+    ]
+  },
+  {
     "version": "1.3.0",
     "code": 4,
     "date": "2026-12-05",

@@ -32,6 +32,8 @@ object PowerController {
     const val TIMEOUT_MS = 90_000L
     /** Tiempo que el widget/tile espera el segundo toque para apagar. */
     const val CONFIRM_WINDOW_MS = 5_000L
+    /** Antigüedad a partir de la cual el estado guardado se comprueba antes de ofrecer apagar. */
+    private const val STALE_MS = 60_000L
 
     /**
      * [via]: "local", "remoto" (Tailscale), "nube" (MQTT) o "" si nadie respondió.
@@ -83,6 +85,7 @@ object PowerController {
             var n = s.copy(
                 online = online,
                 away = away,
+                checking = false,
                 lastChecked = now,
                 hostname = p.status?.hostname ?: s.hostname,
                 uptime = if (online) p.status?.uptime.orEmpty() else "",
@@ -217,9 +220,16 @@ object PowerController {
      */
     suspend fun quickTap(context: Context) {
         var s = StateStore.get(context)
-        if (s.transition != Transition.NONE) { refresh(context); return }
-        // Si el estado guardado es viejo, comprobar antes de decidir.
-        if (System.currentTimeMillis() - s.lastChecked > 30_000 || s.online == null) s = refresh(context)
+        if (s.transition != Transition.NONE || s.checking) { refresh(context); return }
+        // Respuesta inmediata: encender no necesita comprobar nada (si ya estaba
+        // encendido no pasa nada). Solo antes de ofrecer apagar, si el dato es
+        // viejo, se comprueba mostrando "Comprobando…" mientras tanto.
+        if (s.online == true && !s.confirmingOff && System.currentTimeMillis() - s.lastChecked > STALE_MS) {
+            StateStore.update(context) { it.copy(checking = true) }
+            notifyViews(context)
+            s = runCatching { refresh(context) }
+                .getOrElse { StateStore.update(context) { it.copy(checking = false) } }
+        }
         when {
             s.online == true && s.confirmingOff -> {
                 StateStore.update(context) { it.copy(confirmOffUntil = 0) }

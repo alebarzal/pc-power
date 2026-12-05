@@ -42,6 +42,7 @@ class PowerTileService : TileService() {
                 val sub = when {
                     st.transition == Transition.STARTING -> "Encendiendo…"
                     st.transition == Transition.STOPPING -> cfg.offAction.progress
+                    st.checking -> "Comprobando…"
                     st.online == true && st.confirmingOff -> "¿Apagar? Toca otra vez"
                     st.error != null -> st.error
                     st.online == true -> "Encendido"

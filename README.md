@@ -15,7 +15,7 @@ pc-power/
 |---|---|---|
 | **Encender** | Manda un paquete *Wake-on-LAN* (UDP, puertos 9 y 7) al broadcast de la red y a la IP del PC | No: lo despierta la tarjeta de red |
 | **Apagar** | `POST http://IP_PC:8765/shutdown` con `Authorization: Bearer <token>` | Sí: el agente |
-| **Estado** | `GET /status` cada 3 s con la app abierta (el widget: al tocarlo, tras cada acción y cada 15 min). Responde → encendido; no responde en 2 s → apagado | Sí: el agente |
+| **Estado** | `GET /status` cada 3 s con la app abierta (el widget: tras cada acción, cada 3 s hasta confirmarla, y cada 15 min). Responde → encendido; no responde en 2 s → apagado | Sí: el agente |
 
 El botón:
 
@@ -133,7 +133,7 @@ Para quitarlo: **uninstall.bat** (deja la configuración en `%APPDATA%\PCPower`)
 2. Ábrelo. La primera vez Android pedirá permitir **instalar aplicaciones de origen desconocido** para el navegador o "Mis archivos": actívalo y vuelve atrás.
 3. Abre **PC Power → ⚙ Ajustes → Escanear QR** y apunta al QR que abrió el instalador (o, en el PC, icono de la bandeja → *Mostrar QR para la app*).
 4. Revisa los datos, pulsa **Probar conexión** (debe decir "✔ Conectado… token correcto") y **Guardar**.
-5. Widget: mantén pulsado en la pantalla de inicio → **Widgets** → **PC Power** (2×2).
+5. Widget: mantén pulsado en la pantalla de inicio → **Widgets** → **PC Power**. Ocupa 1×1, como una app (botón redondo y estado debajo); si lo agrandas a 2×2 o más se ve como una tarjeta.
 6. Ajustes rápidos: despliega el panel → lápiz de editar → arrastra **PC** a los iconos activos.
 
 El escáner de QR es el de Google Play Services: no pide permiso de cámara.

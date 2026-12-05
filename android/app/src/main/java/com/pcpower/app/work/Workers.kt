@@ -15,14 +15,14 @@ import kotlinx.coroutines.delay
 import java.util.concurrent.TimeUnit
 
 /**
- * Tras pulsar encender/apagar, comprueba cada 5 s hasta confirmar el nuevo
+ * Tras pulsar encender/apagar, comprueba cada 3 s hasta confirmar el nuevo
  * estado (o hasta 90 s). Así el widget se actualiza aunque la app esté cerrada.
  */
 class ConfirmWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val start = System.currentTimeMillis()
         while (System.currentTimeMillis() - start < PowerController.TIMEOUT_MS + 10_000) {
-            delay(5_000)
+            delay(3_000)
             val s = PowerController.refresh(applicationContext)
             if (s.transition == Transition.NONE) break
         }

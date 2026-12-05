@@ -22,8 +22,8 @@ android {
         applicationId = "com.pcpower.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
 
         // Repositorio de GitHub donde se publican las releases (aviso de actualización).
         buildConfigField("String", "GITHUB_REPO", "\"alebarzal/pc-power\"")

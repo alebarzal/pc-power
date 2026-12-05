@@ -1,9 +1,8 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
-        <shape android:shape="rectangle">
+        <shape android:shape="oval">
             <solid android:color="#FF262A31" />
-            <corners android:radius="24dp" />
-            <size android:width="140dp" android:height="140dp" />
+            <size android:width="64dp" android:height="64dp" />
         </shape>
     </item>
     <item android:drawable="@drawable/ic_launcher_foreground" />
