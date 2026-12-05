@@ -50,7 +50,7 @@ import com.pcpower.app.work.RefreshWorker
 
 /**
  * Widget con el mismo botón que la app. A 1x1 parece el icono de una app (botón
- * redondo y estado debajo); más grande, una tarjeta con nombre y estado.
+ * del tamaño de un icono y estado debajo); más grande, una tarjeta con nombre y estado.
  */
 class PowerWidget : GlanceAppWidget() {
 
@@ -87,7 +87,7 @@ class PowerWidget : GlanceAppWidget() {
         }
         val size = LocalSize.current
         if (size.width < 100.dp || size.height < 100.dp) {
-            IconContent(visual, dark, config, status, size.width.coerceAtMost(size.height))
+            IconContent(visual, dark, config, status, size.width)
             return
         }
         val textColor = ColorProvider(day = Color(0xFF2B3038), night = Color(0xFFE6E8EC))
@@ -130,7 +130,7 @@ class PowerWidget : GlanceAppWidget() {
 
     /** Versión 1x1: botón redondo como un icono y una línea de texto como su nombre. */
     @Composable
-    private fun IconContent(visual: WidgetVisual, dark: Boolean, config: PcConfig, status: String, side: Dp) {
+    private fun IconContent(visual: WidgetVisual, dark: Boolean, config: PcConfig, status: String, width: Dp) {
         val context = LocalContext.current
         // Texto corto, en blanco como los nombres de las apps del escritorio.
         val label = when {
@@ -138,7 +138,10 @@ class PowerWidget : GlanceAppWidget() {
             visual == WidgetVisual.CONFIRM -> "¿Apagar?"
             else -> status
         }
-        val iconSize = (side - 22.dp).coerceIn(36.dp, 64.dp)
+        // Del tamaño de los iconos de las apps: ~3/4 del ancho de la celda. Se calcula
+        // por el ancho porque algunos launchers (One UI) informan de un alto menor que
+        // el real y el icono quedaba pequeño; la celda siempre tiene sitio para el nombre.
+        val iconSize = (width * 0.76f).coerceIn(40.dp, 80.dp)
         Column(
             modifier = GlanceModifier
                 .fillMaxSize()
@@ -191,20 +194,28 @@ class PowerWidget : GlanceAppWidget() {
         return bmp
     }
 
-    /** El botón dentro de un círculo de fondo, como el icono de una app. */
+    /**
+     * El botón sobre un fondo de esquinas redondeadas, como el icono de una app,
+     * y ocupando casi todo el icono.
+     */
     private fun renderIcon(context: Context, visual: WidgetVisual, dark: Boolean): Bitmap {
-        val u = context.resources.displayMetrics.density * 0.42f
+        // Resolución suficiente para el icono más grande (80dp).
+        val u = context.resources.displayMetrics.density * 0.5f
         val radius = 70 * u
-        // Anillo exterior (radius + 17u) más un poco de aire.
-        val half = radius + 30 * u
+        // Anillo exterior (radius + 17u, trazo de 5u) con un margen justo.
+        val half = radius + 26 * u
         val size = (half * 2).toInt()
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val pal = if (dark) NeuRenderer.Dark else NeuRenderer.Light
         val canvas = Canvas(bmp)
+        val corner = size * 0.3f
+        val rect = android.graphics.RectF(0f, 0f, size.toFloat(), size.toFloat())
         val bg = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = pal.base }
-        canvas.drawCircle(half, half, half, bg)
-        // Recorta las sombras al círculo para que no se salgan del icono.
-        val clip = android.graphics.Path().apply { addCircle(half, half, half, android.graphics.Path.Direction.CW) }
+        canvas.drawRoundRect(rect, corner, corner, bg)
+        // Recorta las sombras al fondo para que no se salgan del icono.
+        val clip = android.graphics.Path().apply {
+            addRoundRect(rect, corner, corner, android.graphics.Path.Direction.CW)
+        }
         canvas.clipPath(clip)
         NeuRenderer.draw(canvas, half, half, radius, u, params(visual, pal), pal)
         return bmp

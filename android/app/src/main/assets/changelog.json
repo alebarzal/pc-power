@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.4.1",
+    "code": 6,
+    "date": "2026-12-05",
+    "items": [
+      "El widget 1x1 es más grande: el botón ocupa lo mismo que el icono de una app y tiene su mismo fondo de esquinas redondeadas."
+    ]
+  },
+  {
     "version": "1.4.0",
     "code": 5,
     "date": "2026-12-05",
