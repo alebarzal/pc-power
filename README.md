@@ -234,6 +234,13 @@ Publicar una versión:
    ```
    Compila la APK firmada, hace commit y push, y crea la release `v1.0.1` con la APK. GitHub Actions prueba el agente, compila `PCPower.exe` y adjunta **PCPower-agente.zip** a la misma release.
 
+   **O desde GitHub, sin compilar en el PC:** basta con hacer push de los pasos 1-3. El workflow **App Android** compila la APK en cada push que toque `android/` y, si esa versión aún no tiene release, crea `vX.Y.Z` con la APK firmada y lanza el del agente para adjuntar el zip. Para firmar con tu clave necesita los secretos `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD` y `KEY_ALIAS`; súbelos una vez con:
+   ```powershell
+   cd android
+   .\subir-keystore.ps1
+   ```
+   Sin esos secretos la APK se compila (descargable en el run de Actions) pero no se publica.
+
 ### Actualizaciones en la app
 - **Novedades**: la primera vez que se abre una versión nueva aparece una hoja con lo nuevo y, plegadas, las versiones anteriores (de `changelog.json`).
 - **Aviso de versión nueva**: al abrir la app se consulta `releases/latest` de GitHub; si hay una mayor, aparece un aviso con sus notas y **Actualizar**. Sin internet no se muestra nada.

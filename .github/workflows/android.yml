@@ -1,0 +1,113 @@
+# Compila la APK de PC Power en cada push a main que toque android/.
+# Si los secretos de firma están configurados (android/subir-keystore.ps1) y la
+# versión de build.gradle.kts aún no tiene release, crea la release vX.Y.Z con la
+# APK firmada y las notas de changelog.json, y lanza el workflow del agente para
+# que adjunte PCPower-agente.zip.
+name: App Android
+
+on:
+  push:
+    branches: [main]
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Versión
+        id: version
+        run: |
+          name=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "Versión: $name"
+
+      - name: Firma
+        id: firma
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::Sin secretos de firma: la APK se firma con la clave de debug y no se publica. Ejecuta android/subir-keystore.ps1."
+            echo "firmada=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > pcpower-release.jks
+          {
+            echo "storeFile=pcpower-release.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=${KEY_ALIAS:-pcpower}"
+            echo "keyPassword=$KEYSTORE_PASSWORD"
+          } > keystore.properties
+          echo "firmada=true" >> "$GITHUB_OUTPUT"
+
+      - name: Pruebas
+        run: bash gradlew :app:testDebugUnitTest --console=plain
+
+      - name: Compilar APK
+        run: bash gradlew :app:assembleRelease --console=plain
+
+      - name: Preparar APK
+        run: |
+          mkdir -p ../dist
+          cp app/build/outputs/apk/release/app-release.apk "../dist/pc-power-${{ steps.version.outputs.name }}.apk"
+          rm -f pcpower-release.jks keystore.properties
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: pc-power-${{ steps.version.outputs.name }}
+          path: dist/pc-power-${{ steps.version.outputs.name }}.apk
+
+      - name: Publicar release
+        if: steps.firma.outputs.firmada == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.name }}
+        working-directory: .
+        run: |
+          tag="v$VERSION"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "La release $tag ya existe: no se publica nada."
+            exit 0
+          fi
+          python3 - <<'EOF' > notas.md
+          import json, os
+          v = os.environ["VERSION"]
+          entradas = json.load(open("android/app/src/main/assets/changelog.json", encoding="utf-8"))
+          e = next((x for x in entradas if x["version"] == v), None)
+          if e is None:
+              raise SystemExit(f"No hay entrada {v} en changelog.json")
+          print("## Novedades")
+          for item in e["items"]:
+              print(f"- {item}")
+          print()
+          print(f"**Instalar:** descarga `pc-power-{v}.apk` en el móvil y ábrelo.")
+          print("**Agente de Windows:** `PCPower-agente.zip` (aparece en unos minutos), descomprímelo y ejecuta `install.bat`.")
+          EOF
+          gh release create "$tag" "dist/pc-power-$VERSION.apk" \
+            --target "$GITHUB_SHA" --title "PC Power $VERSION" --notes-file notas.md
+          # Las releases creadas con GITHUB_TOKEN no disparan otros workflows:
+          # se lanza a mano el del agente para que adjunte su zip.
+          gh workflow run agente.yml --ref main -f tag="$tag"

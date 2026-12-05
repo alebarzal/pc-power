@@ -10,6 +10,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release a la que adjuntar el zip (p. ej. v1.4.1); vacío = no adjuntar"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -65,7 +70,8 @@ jobs:
           path: agent/PCPower-agente.zip
 
       - name: Adjuntar a la release
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" PCPower-agente.zip --clobber
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$env:TAG" PCPower-agente.zip --clobber
