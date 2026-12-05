@@ -46,6 +46,11 @@ class PruebasAgente(unittest.TestCase):
         cls.srv.server_close()
         cls.dir.cleanup()
 
+    def setUp(self):
+        # Cada prueba empieza sin llamadas anotadas (las acciones van 1 s diferidas).
+        time.sleep(1.2)
+        self.llamadas.clear()
+
     def pedir(self, metodo, ruta, token=None, cuerpo=None):
         req = urllib.request.Request(f"http://127.0.0.1:{self.puerto}{ruta}", method=metodo,
                                      data=json.dumps(cuerpo).encode() if cuerpo is not None else
@@ -77,6 +82,7 @@ class PruebasAgente(unittest.TestCase):
             self.assertEqual(codigo, 401, ruta)
             codigo, _ = self.pedir("POST", ruta, token="malo")
             self.assertEqual(codigo, 401, ruta)
+        time.sleep(1.5)
         self.assertEqual(self.llamadas, [])
 
     def test_ping(self):
