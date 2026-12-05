@@ -1,0 +1,17 @@
+[
+  {
+    "version": "1.0.0",
+    "code": 1,
+    "date": "2026-12-05",
+    "items": [
+      "Primera versión de PC Power.",
+      "Botón de encendido grande con aspecto físico: levantado cuando el PC está apagado y hundido e iluminado en verde cuando está encendido.",
+      "Encender con un toque (Wake-on-LAN) y apagar manteniendo pulsado 1 segundo.",
+      "Apagar, suspender o hibernar a elección, con opción de cancelar el apagado.",
+      "Widget 2x2 para la pantalla de inicio e icono de Ajustes rápidos.",
+      "Configuración automática escaneando el QR que muestra el agente del PC.",
+      "Uso fuera de casa por Tailscale (opcional) con relé para encender.",
+      "Novedades al actualizar y aviso cuando hay una versión nueva en GitHub."
+    ]
+  }
+]

@@ -1,0 +1,173 @@
+package com.pcpower.app.widget
+
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.glance.GlanceId
+import androidx.glance.GlanceModifier
+import androidx.glance.Image
+import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.clickable
+import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.cornerRadius
+import androidx.glance.appwidget.provideContent
+import androidx.glance.background
+import androidx.glance.color.ColorProvider
+import androidx.glance.layout.Alignment
+import androidx.glance.layout.Column
+import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.height
+import androidx.glance.layout.padding
+import androidx.glance.layout.size
+import androidx.glance.text.FontWeight
+import androidx.glance.text.Text
+import androidx.glance.text.TextAlign
+import androidx.glance.text.TextStyle
+import com.pcpower.app.data.ConfigRepository
+import com.pcpower.app.data.PcConfig
+import com.pcpower.app.data.PowerState
+import com.pcpower.app.data.StateStore
+import com.pcpower.app.data.Transition
+import com.pcpower.app.power.PowerController
+import com.pcpower.app.ui.NeuRenderer
+import com.pcpower.app.work.RefreshWorker
+
+/** Widget 2x2 con el mismo botón que la app, en versión estática. */
+class PowerWidget : GlanceAppWidget() {
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val initialState = StateStore.get(context)
+        val initialConfig = ConfigRepository.get(context)
+        provideContent {
+            val state by StateStore.flow(context).collectAsState(initialState)
+            val config by ConfigRepository.flow(context).collectAsState(initialConfig)
+            WidgetContent(state, config)
+        }
+    }
+
+    @Composable
+    private fun WidgetContent(state: PowerState, config: PcConfig) {
+        val context = LocalContext.current
+        val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val visual = WidgetVisual.of(state)
+        val status = when {
+            !config.isConfigured -> "Toca para configurar"
+            visual == WidgetVisual.CONFIRM -> "¿Apagar? Toca otra vez"
+            state.transition == Transition.STARTING -> "Encendiendo…"
+            state.transition == Transition.STOPPING -> config.offAction.progress
+            state.error != null -> state.error
+            state.online == true -> "Encendido"
+            state.online == false -> "Apagado"
+            else -> "Sin comprobar"
+        }
+        val textColor = ColorProvider(day = Color(0xFF2B3038), night = Color(0xFFE6E8EC))
+        val subColor = when {
+            visual == WidgetVisual.CONFIRM -> ColorProvider(day = Color(0xFFE5484D), night = Color(0xFFFF6B70))
+            visual == WidgetVisual.BUSY_OFF -> ColorProvider(day = Color(0xFFC77A00), night = Color(0xFFFFB547))
+            state.online == true -> ColorProvider(day = Color(0xFF13914C), night = Color(0xFF3DDC84))
+            else -> ColorProvider(day = Color(0xFF6B7380), night = Color(0xFF9AA0AB))
+        }
+
+        Column(
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .cornerRadius(28.dp)
+                .background(ColorProvider(day = Color(0xFFE4E8EE), night = Color(0xFF262A31)))
+                .padding(8.dp)
+                .clickable(actionRunCallback<WidgetTapAction>()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Image(
+                provider = ImageProvider(renderButton(context, visual, dark)),
+                contentDescription = "Botón de encendido: $status",
+                modifier = GlanceModifier.size(92.dp),
+            )
+            Spacer(GlanceModifier.height(2.dp))
+            Text(
+                text = config.displayName,
+                maxLines = 1,
+                style = TextStyle(color = textColor, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center),
+            )
+            Text(
+                text = status,
+                maxLines = 2,
+                style = TextStyle(color = subColor, fontSize = 11.sp, textAlign = TextAlign.Center),
+            )
+        }
+    }
+
+    enum class WidgetVisual {
+        OFF, ON, BUSY_ON, BUSY_OFF, CONFIRM;
+
+        companion object {
+            fun of(s: PowerState) = when {
+                s.transition == Transition.STARTING -> BUSY_ON
+                s.transition == Transition.STOPPING -> BUSY_OFF
+                s.online == true && s.confirmingOff -> CONFIRM
+                s.online == true -> ON
+                else -> OFF
+            }
+        }
+    }
+
+    /** Pinta la imagen del botón con el mismo dibujo que la app. */
+    private fun renderButton(context: Context, visual: WidgetVisual, dark: Boolean): Bitmap {
+        val u = context.resources.displayMetrics.density * 0.42f
+        val radius = 70 * u
+        val half = radius + NeuRenderer.MARGIN_DP * u
+        val size = (half * 2).toInt()
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val pal = if (dark) NeuRenderer.Dark else NeuRenderer.Light
+        val params = when (visual) {
+            WidgetVisual.OFF -> NeuRenderer.Params()
+            WidgetVisual.ON -> NeuRenderer.Params(depth = 1f, scale = 0.94f, glow = 1f)
+            WidgetVisual.BUSY_ON -> NeuRenderer.Params(depth = 1f, scale = 0.94f, glow = 0.35f,
+                busyAngle = -90f, busyColor = pal.green)
+            WidgetVisual.BUSY_OFF -> NeuRenderer.Params(depth = 0.3f, scale = 0.97f, glow = 0.2f,
+                busyAngle = -90f, busyColor = pal.amber)
+            WidgetVisual.CONFIRM -> NeuRenderer.Params(depth = 1f, scale = 0.94f, glow = 0.6f,
+                hold = 1f, holdColor = pal.red)
+        }
+        NeuRenderer.draw(Canvas(bmp), half, half, radius, u, params, pal)
+        return bmp
+    }
+}
+
+/** Toque en el widget: misma lógica que el botón (apagar pide segundo toque). */
+class WidgetTapAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        if (!ConfigRepository.get(context).isConfigured) {
+            context.startActivity(
+                context.packageManager.getLaunchIntentForPackage(context.packageName)
+                    ?.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            return
+        }
+        PowerController.quickTap(context)
+    }
+}
+
+class PowerWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = PowerWidget()
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        RefreshWorker.schedule(context)
+    }
+}

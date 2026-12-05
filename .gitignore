@@ -1,0 +1,14 @@
+# Compilados
+/dist/
+agent/.venv/
+agent/build/
+agent/dist/
+agent/*.spec
+agent/icon.ico
+agent/__pycache__/
+agent/PCPower-agente.zip
+# Firma (nunca al repo)
+*.jks
+*.keystore
+keystore.properties
+.claude/settings.local.json

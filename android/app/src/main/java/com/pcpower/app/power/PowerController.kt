@@ -1,0 +1,200 @@
+package com.pcpower.app.power
+
+import android.content.ComponentName
+import android.content.Context
+import android.service.quicksettings.TileService
+import androidx.glance.appwidget.updateAll
+import com.pcpower.app.data.ConfigRepository
+import com.pcpower.app.data.PcConfig
+import com.pcpower.app.data.PowerState
+import com.pcpower.app.data.StateStore
+import com.pcpower.app.data.Transition
+import com.pcpower.app.net.AgentClient
+import com.pcpower.app.net.AgentResult
+import com.pcpower.app.net.AgentStatus
+import com.pcpower.app.net.NetUtil
+import com.pcpower.app.net.WakeOnLan
+import com.pcpower.app.tile.PowerTileService
+import com.pcpower.app.widget.PowerWidget
+import com.pcpower.app.work.ConfirmWorker
+import com.pcpower.app.work.ResetConfirmWorker
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+
+/**
+ * Toda la lógica de encender/apagar y de confirmar el estado real. La usan por
+ * igual la pantalla principal, el widget, el tile y los workers.
+ */
+object PowerController {
+    /** Tiempo máximo para confirmar que el PC se ha encendido o apagado. */
+    const val TIMEOUT_MS = 90_000L
+    /** Tiempo que el widget/tile espera el segundo toque para apagar. */
+    const val CONFIRM_WINDOW_MS = 5_000L
+
+    data class Probe(val status: AgentStatus?, val host: String, val via: String)
+
+    /** Pregunta al agente por la IP local y, si hay, por la dirección remota (a la vez). */
+    suspend fun probe(cfg: PcConfig): Probe = coroutineScope {
+        val local = async { AgentClient.status(cfg.ip, cfg.port) }
+        val remote = async {
+            if (cfg.remoteHost.isBlank()) null
+            else NetUtil.splitHostPort(cfg.remoteHost, cfg.port).let { (h, p) -> AgentClient.status(h, p) }
+        }
+        val l = local.await()
+        if (l != null) return@coroutineScope Probe(l, cfg.ip, "local")
+        val r = remote.await()
+        if (r != null) return@coroutineScope Probe(r, cfg.remoteHost, "remoto")
+        Probe(null, cfg.ip, "")
+    }
+
+    /** Comprueba el estado real y cierra la transición en curso si procede. */
+    suspend fun refresh(context: Context): PowerState {
+        val cfg = ConfigRepository.get(context)
+        if (!cfg.isConfigured) return StateStore.get(context)
+        val p = probe(cfg)
+        val now = System.currentTimeMillis()
+        val online = p.status != null
+        val state = StateStore.update(context) { s ->
+            var n = s.copy(
+                online = online,
+                lastChecked = now,
+                hostname = p.status?.hostname ?: s.hostname,
+                uptime = if (online) p.status?.uptime.orEmpty() else "",
+                agentVersion = p.status?.version ?: s.agentVersion,
+                via = p.via,
+            )
+            val expired = now - s.transitionStart > TIMEOUT_MS
+            when (s.transition) {
+                Transition.STARTING -> when {
+                    online -> n = n.copy(transition = Transition.NONE, error = null)
+                    expired -> n = n.copy(transition = Transition.NONE, error = "No se ha podido encender")
+                }
+                Transition.STOPPING -> when {
+                    !online -> n = n.copy(transition = Transition.NONE, error = null)
+                    expired -> n = n.copy(transition = Transition.NONE, error = "No se ha podido apagar")
+                }
+                Transition.NONE -> Unit
+            }
+            n
+        }
+        notifyViews(context)
+        return state
+    }
+
+    /** Enciende el PC (Wake-on-LAN y/o relé). */
+    suspend fun turnOn(context: Context): Result<Unit> {
+        val cfg = ConfigRepository.get(context)
+        if (!PcConfig.isValidMac(cfg.mac)) return fail(context, "Falta la MAC del PC en Ajustes")
+        startTransition(context, Transition.STARTING)
+
+        val onLan = NetUtil.isOnLocalNetwork(context)
+        // El paquete se manda siempre: en casa llega; fuera, simplemente se pierde.
+        val targets = listOf(
+            cfg.broadcast.ifBlank { NetUtil.broadcastFor(context, cfg.ip) },
+            cfg.ip,
+            "255.255.255.255",
+        )
+        val sent = runCatching { WakeOnLan.send(cfg.mac, targets) }.getOrDefault(0)
+
+        var relayOk = false
+        if (cfg.relayHost.isNotBlank()) {
+            val (h, port) = NetUtil.splitHostPort(cfg.relayHost, 8765)
+            val body = """{"mac":"${cfg.mac}","broadcast":"${cfg.broadcast}","ip":"${cfg.ip}"}"""
+            relayOk = AgentClient.post(h, port, "/wake", cfg.relayToken, body) == AgentResult.Ok
+        }
+
+        return when {
+            relayOk || (onLan && sent > 0) -> { ConfirmWorker.enqueue(context); Result.success(Unit) }
+            !onLan && cfg.relayHost.isBlank() ->
+                fail(context, "Fuera de casa no se puede encender sin un relé (Ajustes → Fuera de casa)")
+            cfg.relayHost.isNotBlank() && !onLan -> fail(context, "El relé no ha respondido")
+            else -> fail(context, "No se ha podido enviar el paquete de encendido")
+        }
+    }
+
+    /** Apaga, suspende o hiberna según los ajustes. */
+    suspend fun turnOff(context: Context): Result<Unit> {
+        val cfg = ConfigRepository.get(context)
+        if (!cfg.isConfigured) return fail(context, "Configura el PC en Ajustes")
+        startTransition(context, Transition.STOPPING)
+        val p = probe(cfg)
+        if (p.status == null) {
+            StateStore.update(context) { it.copy(online = false, transition = Transition.NONE, error = null) }
+            notifyViews(context)
+            return Result.failure(IllegalStateException("El PC no responde: ya parece apagado"))
+        }
+        val (host, port) = NetUtil.splitHostPort(p.host, cfg.port)
+        return when (val r = AgentClient.post(host, port, cfg.offAction.path, cfg.token)) {
+            AgentResult.Ok -> { ConfirmWorker.enqueue(context); Result.success(Unit) }
+            AgentResult.Unauthorized -> fail(context, "Token incorrecto: vuelve a escanear el QR del agente")
+            AgentResult.Unreachable -> fail(context, "No se ha podido contactar con el agente")
+            is AgentResult.Refused -> fail(context, "El agente ha rechazado la orden (${r.reason})")
+        }
+    }
+
+    /** Cancela un apagado programado (shutdown /a). */
+    suspend fun cancelShutdown(context: Context): Boolean {
+        val cfg = ConfigRepository.get(context)
+        val p = probe(cfg)
+        if (p.status == null) return false
+        val (host, port) = NetUtil.splitHostPort(p.host, cfg.port)
+        val ok = AgentClient.post(host, port, "/cancel", cfg.token) == AgentResult.Ok
+        if (ok) {
+            StateStore.update(context) { it.copy(transition = Transition.NONE, online = true, error = null) }
+            notifyViews(context)
+        }
+        return ok
+    }
+
+    /**
+     * Toque en el widget o el tile: encender con un toque; apagar pide un segundo
+     * toque en menos de 5 s.
+     */
+    suspend fun quickTap(context: Context) {
+        var s = StateStore.get(context)
+        if (s.transition != Transition.NONE) { refresh(context); return }
+        // Si el estado guardado es viejo, comprobar antes de decidir.
+        if (System.currentTimeMillis() - s.lastChecked > 30_000 || s.online == null) s = refresh(context)
+        when {
+            s.online == true && s.confirmingOff -> {
+                StateStore.update(context) { it.copy(confirmOffUntil = 0) }
+                turnOff(context)
+            }
+            s.online == true -> {
+                StateStore.update(context) {
+                    it.copy(confirmOffUntil = System.currentTimeMillis() + CONFIRM_WINDOW_MS, error = null)
+                }
+                notifyViews(context)
+                ResetConfirmWorker.enqueue(context, CONFIRM_WINDOW_MS)
+            }
+            else -> turnOn(context)
+        }
+    }
+
+    private suspend fun startTransition(context: Context, t: Transition) {
+        StateStore.update(context) {
+            it.copy(
+                transition = t,
+                transitionStart = System.currentTimeMillis(),
+                lastAction = t,
+                error = null,
+                confirmOffUntil = 0,
+            )
+        }
+        notifyViews(context)
+    }
+
+    private suspend fun fail(context: Context, message: String): Result<Unit> {
+        StateStore.update(context) { it.copy(transition = Transition.NONE, error = message) }
+        notifyViews(context)
+        return Result.failure(IllegalStateException(message))
+    }
+
+    /** Refresca el widget y el tile. */
+    suspend fun notifyViews(context: Context) {
+        runCatching { PowerWidget().updateAll(context) }
+        runCatching {
+            TileService.requestListeningState(context, ComponentName(context, PowerTileService::class.java))
+        }
+    }
+}

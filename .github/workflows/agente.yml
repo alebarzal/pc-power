@@ -1,0 +1,71 @@
+# Prueba y empaqueta el agente de Windows. En cada release adjunta
+# PCPower-agente.zip (PCPower.exe + install.bat + uninstall.bat), así no hace
+# falta tener Python instalado para usar el agente.
+name: Agente Windows
+
+on:
+  push:
+    branches: [main]
+    paths: ["agent/**", ".github/workflows/agente.yml"]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  agente:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Pruebas
+        run: |
+          python -m pip install -r requirements.txt
+          python -m unittest test_agent -v
+
+      - name: Compilar PCPower.exe
+        shell: cmd
+        run: build.bat ci
+
+      - name: Probar el .exe
+        shell: pwsh
+        run: |
+          $cfg = Join-Path $env:RUNNER_TEMP 'pcpower\config.json'
+          $p = Start-Process dist\PCPower.exe -ArgumentList '--service','--config',$cfg -PassThru
+          Start-Sleep 5
+          $st = Invoke-RestMethod http://127.0.0.1:8765/status
+          $st | ConvertTo-Json
+          if (-not $st.online) { throw 'El agente no responde' }
+          $token = (Get-Content -Raw $cfg | ConvertFrom-Json).token
+          $r = Invoke-RestMethod -Method Post http://127.0.0.1:8765/ping -Headers @{ Authorization = "Bearer $token" }
+          if (-not $r.ok) { throw 'El token no funciona' }
+          try { Invoke-RestMethod -Method Post http://127.0.0.1:8765/shutdown; throw 'Aceptó una orden sin token' }
+          catch { if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw } }
+          Stop-Process $p
+
+      - name: Empaquetar
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory paquete | Out-Null
+          Copy-Item dist\PCPower.exe, install.bat, uninstall.bat paquete\
+          Compress-Archive paquete\* PCPower-agente.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PCPower-agente
+          path: agent/PCPower-agente.zip
+
+      - name: Adjuntar a la release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" PCPower-agente.zip --clobber

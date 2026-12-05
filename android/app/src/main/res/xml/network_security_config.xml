@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  El agente del PC habla HTTP sin cifrar (está en tu red). Android no permite
+  limitar el texto en claro por rangos de IP, así que se permite aquí y la app
+  lo restringe en código: AgentClient solo conecta con direcciones privadas
+  (192.168.x, 10.x, 172.16-31.x), de Tailscale (100.64.0.0/10) o locales.
+  Las demás conexiones (GitHub) van siempre por HTTPS.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

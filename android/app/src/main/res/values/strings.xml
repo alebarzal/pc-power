@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PC Power</string>
+    <string name="widget_name">PC Power</string>
+    <string name="widget_description">Enciende y apaga tu PC con un toque</string>
+    <string name="tile_name">PC</string>
+</resources>

@@ -1,0 +1,40 @@
+package com.pcpower.app.data
+
+import kotlinx.serialization.Serializable
+
+/** Qué hace el botón al apagar. */
+@Serializable
+enum class OffAction(val path: String, val label: String, val progress: String) {
+    SHUTDOWN("/shutdown", "Apagar", "Apagando…"),
+    SLEEP("/sleep", "Suspender", "Suspendiendo…"),
+    HIBERNATE("/hibernate", "Hibernar", "Hibernando…"),
+}
+
+/** Configuración del PC. Se guarda cifrada (ver ConfigRepository). */
+@Serializable
+data class PcConfig(
+    val name: String = "",
+    val mac: String = "",
+    val ip: String = "",
+    val broadcast: String = "",
+    val port: Int = 8765,
+    val token: String = "",
+    val offAction: OffAction = OffAction.SHUTDOWN,
+    /** Dirección del PC fuera de casa (IP 100.x o nombre de Tailscale). Opcional. */
+    val remoteHost: String = "",
+    /** host:puerto de otro equipo siempre encendido con el agente, que hace de relé WoL. Opcional. */
+    val relayHost: String = "",
+    val relayToken: String = "",
+) {
+    val isConfigured: Boolean get() = ip.isNotBlank() && token.isNotBlank()
+    val displayName: String get() = name.ifBlank { "Mi PC" }
+
+    companion object {
+        private val MAC_RE = Regex("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
+
+        fun isValidMac(mac: String) = MAC_RE.matches(mac.trim())
+
+        /** "aa-bb-cc-dd-ee-ff" → "AA:BB:CC:DD:EE:FF" */
+        fun normalizeMac(mac: String) = mac.trim().replace('-', ':').uppercase()
+    }
+}

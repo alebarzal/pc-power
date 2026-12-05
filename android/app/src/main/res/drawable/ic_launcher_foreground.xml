@@ -1,0 +1,17 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Disco del botón -->
+    <path android:fillColor="#FF2F343C"
+        android:pathData="M54,30 A24,24 0 1,1 53.99,30 Z" />
+    <!-- Anillo verde -->
+    <path android:fillColor="#00000000" android:strokeColor="#FF3DDC84" android:strokeWidth="2.5"
+        android:pathData="M54,25 A29,29 0 1,1 53.99,25 Z" />
+    <!-- Símbolo de encendido -->
+    <path android:fillColor="#00000000" android:strokeColor="#FF3DDC84"
+        android:strokeWidth="3.6" android:strokeLineCap="round"
+        android:pathData="M46.1,46.8 A11,11 0 1,0 61.9,46.8" />
+    <path android:fillColor="#00000000" android:strokeColor="#FF3DDC84"
+        android:strokeWidth="3.6" android:strokeLineCap="round"
+        android:pathData="M54,40.5 L54,53" />
+</vector>

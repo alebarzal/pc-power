@@ -1,0 +1,5 @@
+# Icono de la bandeja del sistema
+pystray==0.19.5
+Pillow>=10.4
+# QR de configuración
+qrcode==8.0
