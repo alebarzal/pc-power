@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import com.pcpower.app.BuildConfig
 import com.pcpower.app.data.OffAction
 import com.pcpower.app.data.PcConfig
+import com.pcpower.app.net.AlexaTrigger
 import com.pcpower.app.net.NetUtil
 import kotlinx.coroutines.launch
 
@@ -97,8 +98,12 @@ fun SettingsScreen(
     var remoteHost by rememberSaveable { mutableStateOf(initial.remoteHost) }
     var relayHost by rememberSaveable { mutableStateOf(initial.relayHost) }
     var relayToken by rememberSaveable { mutableStateOf(initial.relayToken) }
+    var alexaUrl by rememberSaveable { mutableStateOf(initial.alexaUrl) }
+    var showAlexaUrl by rememberSaveable { mutableStateOf(false) }
     var remoteOpen by rememberSaveable {
-        mutableStateOf(initial.remoteHost.isNotBlank() || initial.relayHost.isNotBlank())
+        mutableStateOf(
+            initial.remoteHost.isNotBlank() || initial.relayHost.isNotBlank() || initial.alexaUrl.isNotBlank()
+        )
     }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
@@ -111,6 +116,7 @@ fun SettingsScreen(
     val bcError = broadcast.isNotBlank() && !NetUtil.isValidIpv4(broadcast)
     val portValue = port.toIntOrNull()
     val portError = portValue == null || portValue !in 1..65535
+    val alexaError = alexaUrl.isNotBlank() && !AlexaTrigger.isValidUrl(alexaUrl)
 
     fun current() = PcConfig(
         name = name.trim(),
@@ -123,8 +129,9 @@ fun SettingsScreen(
         remoteHost = remoteHost.trim(),
         relayHost = relayHost.trim(),
         relayToken = relayToken.trim(),
+        alexaUrl = alexaUrl.trim(),
     )
-    val valid = !macError && !ipError && !bcError && !portError
+    val valid = !macError && !ipError && !bcError && !portError && !alexaError
     val changed = current() != initial
 
     fun apply(cfg: PcConfig) {
@@ -274,7 +281,7 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Fuera de casa (Tailscale)", fontWeight = FontWeight.SemiBold)
+                    Text("Fuera de casa", fontWeight = FontWeight.SemiBold)
                     Text("Opcional", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -285,8 +292,8 @@ fun SettingsScreen(
                     Text(
                         "Con Tailscale en el móvil y en el PC, la app puede consultar y apagar el PC desde " +
                             "cualquier sitio. Para ENCENDERLO hace falta otro equipo siempre encendido en casa " +
-                            "con el agente instalado (relé): la app le pide que mande el paquete de encendido. " +
-                            "Sin relé, fuera de casa solo se podrá apagar.",
+                            "con el agente instalado (relé), o un Echo con Alexa (ver abajo). " +
+                            "Sin ninguno de los dos, fuera de casa solo se podrá apagar.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -296,6 +303,24 @@ fun SettingsScreen(
                         placeholder = "100.64.0.7:8765", mono = true)
                     Field("Token del relé", relayToken, { relayToken = it }, mono = true,
                         visual = PasswordVisualTransformation())
+                    Text(
+                        "Encender con Alexa: si Alexa ya enciende tu PC con una skill, crea un disparador en " +
+                            "«URL Routine Trigger» (virtualsmarthome.xyz), haz una rutina en Alexa que encienda " +
+                            "el PC cuando suene ese timbre y pega aquí su enlace «JSON response». Fuera de casa, " +
+                            "la app lo usará para encender el PC.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Field("Enlace de Alexa", alexaUrl, { alexaUrl = it },
+                        placeholder = "https://www.virtualsmarthome.xyz/…", mono = true,
+                        keyboard = KeyboardType.Uri,
+                        error = if (alexaError) "Debe ser un enlace https://" else null,
+                        visual = if (showAlexaUrl) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailing = {
+                            TextButton(onClick = { showAlexaUrl = !showAlexaUrl }) {
+                                Text(if (showAlexaUrl) "Ocultar" else "Ver")
+                            }
+                        })
                 }
             }
 

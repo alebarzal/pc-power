@@ -32,6 +32,26 @@ object NetUtil {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
+    /**
+     * ¿Está el móvil en la misma subred que el PC? Distingue el Wi-Fi de casa de
+     * otro Wi-Fi cualquiera (cafetería, trabajo…), donde el WoL no llega.
+     * Si no se puede saber (sin IPv4 en la red activa), se supone que sí.
+     */
+    fun isOnPcSubnet(context: Context, pcIp: String): Boolean {
+        val ip = ipv4ToInt(pcIp) ?: return true
+        return runCatching {
+            val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
+            val lp = cm.getLinkProperties(cm.activeNetwork) ?: return true
+            val v4 = lp.linkAddresses.filter { it.address is Inet4Address }
+            if (v4.isEmpty()) return true
+            v4.any { la ->
+                val own = ipv4ToInt(la.address.hostAddress ?: "") ?: return@any false
+                val mask = if (la.prefixLength == 0) 0 else (-1 shl (32 - la.prefixLength))
+                (own and mask) == (ip and mask)
+            }
+        }.getOrDefault(true)
+    }
+
     private fun ipv4ToInt(ip: String): Int? {
         val parts = ip.trim().split(".")
         if (parts.size != 4) return null

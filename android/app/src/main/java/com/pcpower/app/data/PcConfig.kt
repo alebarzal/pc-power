@@ -25,6 +25,11 @@ data class PcConfig(
     /** host:puerto de otro equipo siempre encendido con el agente, que hace de relé WoL. Opcional. */
     val relayHost: String = "",
     val relayToken: String = "",
+    /**
+     * Enlace secreto (HTTPS) de un disparador de rutina de Alexa (URL Routine Trigger).
+     * Fuera de casa, abrirlo lanza una rutina que enciende el PC desde el Echo. Opcional.
+     */
+    val alexaUrl: String = "",
 ) {
     val isConfigured: Boolean get() = ip.isNotBlank() && token.isNotBlank()
     val displayName: String get() = name.ifBlank { "Mi PC" }

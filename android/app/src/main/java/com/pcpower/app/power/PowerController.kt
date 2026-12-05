@@ -10,6 +10,7 @@ import com.pcpower.app.data.PowerState
 import com.pcpower.app.data.StateStore
 import com.pcpower.app.data.Transition
 import com.pcpower.app.net.AgentClient
+import com.pcpower.app.net.AlexaTrigger
 import com.pcpower.app.net.AgentResult
 import com.pcpower.app.net.AgentStatus
 import com.pcpower.app.net.NetUtil
@@ -87,7 +88,8 @@ object PowerController {
         if (!PcConfig.isValidMac(cfg.mac)) return fail(context, "Falta la MAC del PC en Ajustes")
         startTransition(context, Transition.STARTING)
 
-        val onLan = NetUtil.isOnLocalNetwork(context)
+        // En casa = Wi-Fi/cable Y en la misma subred que el PC (otro Wi-Fi no cuenta).
+        val onLan = NetUtil.isOnLocalNetwork(context) && NetUtil.isOnPcSubnet(context, cfg.ip)
         // El paquete se manda siempre: en casa llega; fuera, simplemente se pierde.
         val targets = listOf(
             cfg.broadcast.ifBlank { NetUtil.broadcastFor(context, cfg.ip) },
@@ -103,10 +105,28 @@ object PowerController {
             relayOk = AgentClient.post(h, port, "/wake", cfg.relayToken, body) == AgentResult.Ok
         }
 
+        if (relayOk || (onLan && sent > 0)) {
+            ConfirmWorker.enqueue(context)
+            return Result.success(Unit)
+        }
+
+        // Fuera de casa sin relé (o si el relé no responde): rutina de Alexa.
+        if (!onLan && cfg.alexaUrl.isNotBlank()) {
+            if (!AlexaTrigger.fire(cfg.alexaUrl)) return fail(context, "Alexa no ha respondido")
+            if (cfg.remoteHost.isNotBlank()) {
+                // Con Tailscale se puede confirmar que el PC arranca.
+                ConfirmWorker.enqueue(context)
+                return Result.success(Unit)
+            }
+            // Sin Tailscale no hay forma de comprobarlo: se da por enviado.
+            StateStore.update(context) { it.copy(transition = Transition.NONE, error = null) }
+            notifyViews(context)
+            return Result.failure(IllegalStateException("Orden enviada a Alexa: el PC se está encendiendo"))
+        }
+
         return when {
-            relayOk || (onLan && sent > 0) -> { ConfirmWorker.enqueue(context); Result.success(Unit) }
             !onLan && cfg.relayHost.isBlank() ->
-                fail(context, "Fuera de casa no se puede encender sin un relé (Ajustes → Fuera de casa)")
+                fail(context, "Fuera de casa no se puede encender sin relé ni Alexa (Ajustes → Fuera de casa)")
             cfg.relayHost.isNotBlank() && !onLan -> fail(context, "El relé no ha respondido")
             else -> fail(context, "No se ha podido enviar el paquete de encendido")
         }

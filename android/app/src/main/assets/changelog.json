@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.1.0",
+    "code": 2,
+    "date": "2026-12-05",
+    "items": [
+      "Encender desde fuera de casa con Alexa: pega en Ajustes → Fuera de casa el enlace de un disparador de rutina (URL Routine Trigger) y la app lo usará cuando no estés en tu Wi-Fi.",
+      "La app distingue tu Wi-Fi de casa de cualquier otro Wi-Fi: en otra red ya no intenta el Wake-on-LAN directo ni espera 90 segundos para fallar."
+    ]
+  },
+  {
     "version": "1.0.0",
     "code": 1,
     "date": "2026-12-05",
