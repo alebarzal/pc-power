@@ -180,15 +180,21 @@ Con eso ya puedes **ver el estado y apagar** desde cualquier sitio.
 
 **Encender desde fuera** necesita otro equipo de casa **siempre encendido** (otro PC, un mini PC, una Raspberry con Windows…) con el agente y Tailscale: en la app pon su `IP_tailscale:8765` como **Relé** y su token. La app le pide (`POST /wake`) que mande el paquete mágico dentro de casa.
 
-### Encender desde fuera con Alexa (sin relé)
+### Encender y apagar desde fuera con Alexa (sin relé)
 
-Si ya enciendes el PC con Alexa mediante una skill de Wake-on-LAN, el Echo de casa hace de relé. PC Power puede lanzar esa orden a través de una rutina:
+Si ya enciendes y apagas el PC con Alexa mediante una skill (p. ej. RemoteRelay), el Echo de casa hace de relé. PC Power puede lanzar esas órdenes a través de rutinas:
 
-1. En [virtualsmarthome.xyz](https://www.virtualsmarthome.xyz/url_routine_trigger/) (con la misma cuenta de Amazon que Alexa) crea un disparador, p. ej. «Encender PC», y activa la skill **URL Routine Trigger** en la app de Alexa. El disparador aparece como un timbre.
-2. En la app de Alexa crea una rutina: **Cuando** suene ese timbre → **Acción**: encender el PC (el dispositivo de tu skill o una acción *Personalizada* con el texto «enciende el PC»).
-3. Copia el enlace **JSON response** del disparador y pégalo en PC Power, **Ajustes → Fuera de casa → Enlace de Alexa**. Se guarda cifrado: quien tenga ese enlace puede encender tu PC.
+1. En [virtualsmarthome.xyz](https://www.virtualsmarthome.xyz/url_routine_trigger/) (con la misma cuenta de Amazon que Alexa) crea **dos** disparadores, p. ej. «Encender PC» y «Apagar PC», y activa la skill **URL Routine Trigger** en la app de Alexa. Cada disparador aparece como un timbre.
+2. En la app de Alexa crea dos rutinas:
+   - **Cuando** suene «Encender PC» → **Acción**: el PC, estado **Encendido**.
+   - **Cuando** suene «Apagar PC» → **Acción**: el PC, estado **Apagado**.
+3. Copia el enlace **JSON response** de cada disparador y pégalo en PC Power, **Ajustes → Fuera de casa → Enlace de Alexa para encender / para apagar**. Se guardan cifrados: quien tenga esos enlaces puede encender o apagar tu PC.
 
-Cuando el móvil no está en la Wi-Fi de casa (otra red o datos móviles), el botón de encender usa el relé si lo hay y, si no, Alexa. Con Tailscale configurado la app confirma que el PC ha arrancado; sin él, solo avisa de que la orden se ha enviado. Sin relé ni Alexa, fuera de casa el botón de encender avisa de que no es posible.
+Cuando el móvil no está en la Wi-Fi de casa (otra red o datos móviles):
+
+- **Encender**: el botón grande usa el relé si lo hay y, si no, Alexa.
+- **Apagar**: con Tailscale, la app habla con el agente como en casa. Sin Tailscale no puede saber si el PC está encendido, así que muestra **«Fuera de casa»** y un botón **«Apagar con Alexa»** (pide confirmación).
+- Con Tailscale configurado la app confirma que el PC ha arrancado; sin él, solo avisa de que la orden se ha enviado.
 
 ---
 
@@ -217,8 +223,9 @@ Publicar una versión:
 
 ### Actualizaciones en la app
 - **Novedades**: la primera vez que se abre una versión nueva aparece una hoja con lo nuevo y, plegadas, las versiones anteriores (de `changelog.json`).
-- **Aviso de versión nueva**: al abrir la app se consulta `releases/latest` de GitHub; si hay una mayor, aparece un aviso con sus notas y **Descargar** (abre la APK). Sin internet no se muestra nada.
-- **Actualización de prueba**: toca **7 veces** el número de versión en Ajustes para simular la `9.9.9` y ver el aviso. Otros 7 toques la desactivan.
+- **Aviso de versión nueva**: al abrir la app se consulta `releases/latest` de GitHub; si hay una mayor, aparece un aviso con sus notas y **Actualizar**. Sin internet no se muestra nada.
+- **Actualizar desde la app** (desde la 1.2.0): **Actualizar** descarga la APK de la release con barra de progreso (se puede cancelar), comprueba que es de PC Power y más nueva, y abre el instalador de Android. La primera vez Android pide permitir a PC Power **instalar aplicaciones**; al volver, la instalación sigue sola. Android siempre pide confirmar con un toque, y solo acepta la APK si está firmada con la misma clave.
+- **Actualización de prueba**: toca **7 veces** el número de versión en Ajustes para simular la `9.9.9` y ver el aviso; **Actualizar** muestra una descarga simulada sin instalar nada. Otros 7 toques la desactivan.
 
 ### Pruebas del agente
 ```powershell

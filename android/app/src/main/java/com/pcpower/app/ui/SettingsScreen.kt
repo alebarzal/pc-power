@@ -99,10 +99,12 @@ fun SettingsScreen(
     var relayHost by rememberSaveable { mutableStateOf(initial.relayHost) }
     var relayToken by rememberSaveable { mutableStateOf(initial.relayToken) }
     var alexaUrl by rememberSaveable { mutableStateOf(initial.alexaUrl) }
+    var alexaOffUrl by rememberSaveable { mutableStateOf(initial.alexaOffUrl) }
     var showAlexaUrl by rememberSaveable { mutableStateOf(false) }
     var remoteOpen by rememberSaveable {
         mutableStateOf(
-            initial.remoteHost.isNotBlank() || initial.relayHost.isNotBlank() || initial.alexaUrl.isNotBlank()
+            initial.remoteHost.isNotBlank() || initial.relayHost.isNotBlank() ||
+                initial.alexaUrl.isNotBlank() || initial.alexaOffUrl.isNotBlank()
         )
     }
     var testing by remember { mutableStateOf(false) }
@@ -117,6 +119,7 @@ fun SettingsScreen(
     val portValue = port.toIntOrNull()
     val portError = portValue == null || portValue !in 1..65535
     val alexaError = alexaUrl.isNotBlank() && !AlexaTrigger.isValidUrl(alexaUrl)
+    val alexaOffError = alexaOffUrl.isNotBlank() && !AlexaTrigger.isValidUrl(alexaOffUrl)
 
     fun current() = PcConfig(
         name = name.trim(),
@@ -130,8 +133,9 @@ fun SettingsScreen(
         relayHost = relayHost.trim(),
         relayToken = relayToken.trim(),
         alexaUrl = alexaUrl.trim(),
+        alexaOffUrl = alexaOffUrl.trim(),
     )
-    val valid = !macError && !ipError && !bcError && !portError && !alexaError
+    val valid = !macError && !ipError && !bcError && !portError && !alexaError && !alexaOffError
     val changed = current() != initial
 
     fun apply(cfg: PcConfig) {
@@ -304,17 +308,27 @@ fun SettingsScreen(
                     Field("Token del relé", relayToken, { relayToken = it }, mono = true,
                         visual = PasswordVisualTransformation())
                     Text(
-                        "Encender con Alexa: si Alexa ya enciende tu PC con una skill, crea un disparador en " +
-                            "«URL Routine Trigger» (virtualsmarthome.xyz), haz una rutina en Alexa que encienda " +
-                            "el PC cuando suene ese timbre y pega aquí su enlace «JSON response». Fuera de casa, " +
-                            "la app lo usará para encender el PC.",
+                        "Con Alexa: si Alexa ya enciende y apaga tu PC con una skill, crea dos disparadores en " +
+                            "«URL Routine Trigger» (virtualsmarthome.xyz), haz en Alexa una rutina para cada " +
+                            "uno (uno enciende el PC y otro lo apaga) y pega aquí sus enlaces «JSON response». " +
+                            "Fuera de casa, la app los usará.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Field("Enlace de Alexa", alexaUrl, { alexaUrl = it },
+                    Field("Enlace de Alexa para encender", alexaUrl, { alexaUrl = it },
                         placeholder = "https://www.virtualsmarthome.xyz/…", mono = true,
                         keyboard = KeyboardType.Uri,
                         error = if (alexaError) "Debe ser un enlace https://" else null,
+                        visual = if (showAlexaUrl) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailing = {
+                            TextButton(onClick = { showAlexaUrl = !showAlexaUrl }) {
+                                Text(if (showAlexaUrl) "Ocultar" else "Ver")
+                            }
+                        })
+                    Field("Enlace de Alexa para apagar", alexaOffUrl, { alexaOffUrl = it },
+                        placeholder = "https://www.virtualsmarthome.xyz/…", mono = true,
+                        keyboard = KeyboardType.Uri,
+                        error = if (alexaOffError) "Debe ser un enlace https://" else null,
                         visual = if (showAlexaUrl) VisualTransformation.None else PasswordVisualTransformation(),
                         trailing = {
                             TextButton(onClick = { showAlexaUrl = !showAlexaUrl }) {

@@ -48,6 +48,10 @@ object PowerController {
         Probe(null, cfg.ip, "")
     }
 
+    /** En casa = Wi-Fi/cable Y en la misma subred que el PC (otro Wi-Fi no cuenta). */
+    fun isAtHome(context: Context, cfg: PcConfig): Boolean =
+        NetUtil.isOnLocalNetwork(context) && NetUtil.isOnPcSubnet(context, cfg.ip)
+
     /** Comprueba el estado real y cierra la transición en curso si procede. */
     suspend fun refresh(context: Context): PowerState {
         val cfg = ConfigRepository.get(context)
@@ -55,9 +59,11 @@ object PowerController {
         val p = probe(cfg)
         val now = System.currentTimeMillis()
         val online = p.status != null
+        val away = !online && !isAtHome(context, cfg)
         val state = StateStore.update(context) { s ->
             var n = s.copy(
                 online = online,
+                away = away,
                 lastChecked = now,
                 hostname = p.status?.hostname ?: s.hostname,
                 uptime = if (online) p.status?.uptime.orEmpty() else "",
@@ -88,8 +94,7 @@ object PowerController {
         if (!PcConfig.isValidMac(cfg.mac)) return fail(context, "Falta la MAC del PC en Ajustes")
         startTransition(context, Transition.STARTING)
 
-        // En casa = Wi-Fi/cable Y en la misma subred que el PC (otro Wi-Fi no cuenta).
-        val onLan = NetUtil.isOnLocalNetwork(context) && NetUtil.isOnPcSubnet(context, cfg.ip)
+        val onLan = isAtHome(context, cfg)
         // El paquete se manda siempre: en casa llega; fuera, simplemente se pierde.
         val targets = listOf(
             cfg.broadcast.ifBlank { NetUtil.broadcastFor(context, cfg.ip) },
@@ -138,6 +143,13 @@ object PowerController {
         if (!cfg.isConfigured) return fail(context, "Configura el PC en Ajustes")
         startTransition(context, Transition.STOPPING)
         val p = probe(cfg)
+        if (p.status == null && cfg.alexaOffUrl.isNotBlank() && !isAtHome(context, cfg)) {
+            // Fuera de casa sin Tailscale: no se sabe el estado, se pide a Alexa que lo apague.
+            if (!AlexaTrigger.fire(cfg.alexaOffUrl)) return fail(context, "Alexa no ha respondido")
+            StateStore.update(context) { it.copy(transition = Transition.NONE, error = null) }
+            notifyViews(context)
+            return Result.failure(IllegalStateException("Orden de apagado enviada a Alexa"))
+        }
         if (p.status == null) {
             StateStore.update(context) { it.copy(online = false, transition = Transition.NONE, error = null) }
             notifyViews(context)

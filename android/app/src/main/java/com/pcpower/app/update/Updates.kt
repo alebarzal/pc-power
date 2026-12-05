@@ -41,6 +41,8 @@ data class UpdateInfo(
     /** APK de la release, o la página de la release si no hay APK adjunto. */
     val downloadUrl: String,
     val isFake: Boolean = false,
+    /** APK adjunta a la release (para actualizar desde la app); null si no hay. */
+    val apkUrl: String? = null,
 )
 
 @Serializable
@@ -73,7 +75,7 @@ object UpdateChecker {
                 val version = rel.tag.removePrefix("v").removePrefix("V")
                 if (rel.draft || compareVersions(version, BuildConfig.VERSION_NAME) <= 0) return@runCatching null
                 val apk = rel.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
-                UpdateInfo(version, rel.body.orEmpty().trim(), apk?.url ?: rel.htmlUrl)
+                UpdateInfo(version, rel.body.orEmpty().trim(), apk?.url ?: rel.htmlUrl, apkUrl = apk?.url)
             } finally {
                 conn.disconnect()
             }

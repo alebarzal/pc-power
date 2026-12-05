@@ -36,6 +36,11 @@ data class PowerState(
     val confirmOffUntil: Long = 0,
     /** Por dónde respondió el agente: "local" o "remoto". */
     val via: String = "",
+    /**
+     * El móvil no está en la Wi-Fi de casa y el PC no responde (ni por Tailscale):
+     * no se sabe si está encendido o apagado.
+     */
+    val away: Boolean = false,
 ) {
     val confirmingOff: Boolean get() = confirmOffUntil > System.currentTimeMillis()
 }

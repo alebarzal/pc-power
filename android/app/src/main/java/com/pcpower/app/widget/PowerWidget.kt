@@ -71,6 +71,7 @@ class PowerWidget : GlanceAppWidget() {
             state.transition == Transition.STOPPING -> config.offAction.progress
             state.error != null -> state.error
             state.online == true -> "Encendido"
+            state.online == false && state.away -> "Fuera de casa"
             state.online == false -> "Apagado"
             else -> "Sin comprobar"
         }

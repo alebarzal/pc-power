@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -36,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -139,7 +141,11 @@ fun HomeScreen(
 
             val statusText = when (visual) {
                 ButtonVisual.ON -> "Encendido"
-                ButtonVisual.OFF -> if (config.isConfigured) "Apagado" else "Sin configurar"
+                ButtonVisual.OFF -> when {
+                    !config.isConfigured -> "Sin configurar"
+                    state.away -> "Fuera de casa"
+                    else -> "Apagado"
+                }
                 ButtonVisual.STARTING -> "Encendiendo…"
                 ButtonVisual.STOPPING -> config.offAction.progress
                 ButtonVisual.UNKNOWN -> "Comprobando…"
@@ -176,6 +182,37 @@ fun HomeScreen(
                     "Mantén pulsado para ${config.offAction.label.lowercase()}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                )
+            }
+
+            // Fuera de casa sin Tailscale no se sabe el estado: el botón grande enciende
+            // (con Alexa) y este, si hay rutina de apagado, apaga.
+            var askAlexaOff by remember { mutableStateOf(false) }
+            if (visual == ButtonVisual.OFF && state.away) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "No se puede saber si el PC está encendido fuera de la Wi-Fi de casa",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    textAlign = TextAlign.Center,
+                )
+                if (config.alexaOffUrl.isNotBlank()) {
+                    TextButton(onClick = { askAlexaOff = true }, modifier = Modifier.padding(top = 4.dp)) {
+                        Text("Apagar con Alexa")
+                    }
+                }
+            }
+            if (askAlexaOff) {
+                AlertDialog(
+                    onDismissRequest = { askAlexaOff = false },
+                    title = { Text("¿Apagar el PC?") },
+                    text = { Text("Se pedirá a Alexa que apague ${config.displayName}.") },
+                    confirmButton = {
+                        TextButton(onClick = { askAlexaOff = false; onTurnOff() }) { Text("Apagar") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { askAlexaOff = false }) { Text("Cancelar") }
+                    },
                 )
             }
 

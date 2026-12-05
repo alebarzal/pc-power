@@ -14,7 +14,9 @@ import com.pcpower.app.net.AgentClient
 import com.pcpower.app.net.AgentResult
 import com.pcpower.app.net.NetUtil
 import com.pcpower.app.power.PowerController
+import com.pcpower.app.update.ApkInstaller
 import com.pcpower.app.update.Changelog
+import com.pcpower.app.update.UpdateProgress
 import com.pcpower.app.update.ChangelogEntry
 import com.pcpower.app.update.UpdateChecker
 import com.pcpower.app.update.UpdateInfo
@@ -54,7 +56,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private var polling: Job? = null
 
+    /** Descarga e instalación de la actualización dentro de la app. */
+    private val _updateProgress = MutableStateFlow<UpdateProgress>(UpdateProgress.Idle)
+    val updateProgress = _updateProgress.asStateFlow()
+    private var updateJob: Job? = null
+
     init {
+        // Al arrancar (p. ej. ya actualizada) sobra la APK descargada.
+        ApkInstaller.cleanup(app)
         viewModelScope.launch { checkChangelog() }
         viewModelScope.launch { checkForUpdate(manual = false) }
     }
@@ -158,7 +167,74 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissUpdate() {
+        cancelUpdate()
         _update.value = null
+    }
+
+    /** Descarga la APK con progreso, la verifica y abre el instalador de Android. */
+    fun startUpdate() {
+        val info = _update.value ?: return
+        if (updateJob?.isActive == true) return
+        updateJob = viewModelScope.launch {
+            if (info.isFake) {
+                // Prueba: barra de progreso simulada, sin instalar nada.
+                val total = 8_400_000L
+                for (i in 0..50) {
+                    val done = total * i / 50
+                    _updateProgress.value = UpdateProgress.Downloading(done.toFloat() / total, done, total)
+                    delay(60)
+                }
+                _updateProgress.value = UpdateProgress.Idle
+                _update.value = null
+                _messages.tryEmit("Actualización de prueba: descarga simulada, no hay nada que instalar")
+                return@launch
+            }
+            val url = info.apkUrl ?: return@launch
+            _updateProgress.value = UpdateProgress.Downloading(null, 0, -1)
+            val file = runCatching {
+                ApkInstaller.download(ctx, url) { done, total ->
+                    val fraction = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null
+                    _updateProgress.value = UpdateProgress.Downloading(fraction, done, total)
+                }
+            }.getOrElse { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _updateProgress.value = UpdateProgress.Failed("No se ha podido descargar: ${e.message ?: "sin conexión"}")
+                return@launch
+            }
+            ApkInstaller.verify(ctx, file)?.let { problem ->
+                file.delete()
+                _updateProgress.value = UpdateProgress.Failed(problem)
+                return@launch
+            }
+            installDownloaded()
+        }
+    }
+
+    /** Abre el instalador si hay permiso; si no, pide el permiso. Se llama también al volver de Ajustes. */
+    fun installDownloaded() {
+        val file = ApkInstaller.downloaded(ctx) ?: return
+        if (!ApkInstaller.canInstall(ctx)) {
+            _updateProgress.value = UpdateProgress.NeedsPermission
+            return
+        }
+        runCatching { ApkInstaller.install(ctx, file) }
+            .onSuccess { _updateProgress.value = UpdateProgress.Installing }
+            .onFailure { _updateProgress.value = UpdateProgress.Failed("No se ha podido abrir el instalador") }
+    }
+
+    fun openInstallPermission() = ApkInstaller.openInstallPermissionSettings(ctx)
+
+    /** Al volver a la app: si estaba esperando el permiso y ya lo hay, seguir. */
+    fun onResumeUpdate() {
+        if (_updateProgress.value == UpdateProgress.NeedsPermission && ApkInstaller.canInstall(ctx)) {
+            installDownloaded()
+        }
+    }
+
+    fun cancelUpdate() {
+        updateJob?.cancel()
+        updateJob = null
+        _updateProgress.value = UpdateProgress.Idle
     }
 
     fun toggleFakeUpdate() = viewModelScope.launch {

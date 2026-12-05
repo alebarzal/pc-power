@@ -97,18 +97,34 @@ class MainActivity : ComponentActivity() {
                 }
 
                 changelog?.let { ChangelogSheet(it, onDismiss = vm::dismissChangelog) }
+                val updateProgress by vm.updateProgress.collectAsStateWithLifecycle()
                 update?.let { info ->
                     UpdateDialog(
                         info = info,
-                        onDownload = {
-                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl)))
-                            vm.dismissUpdate()
+                        progress = updateProgress,
+                        onUpdate = {
+                            if (info.apkUrl != null || info.isFake) {
+                                vm.startUpdate()
+                            } else {
+                                // Release sin APK adjunta: abrir la página.
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl)))
+                                vm.dismissUpdate()
+                            }
                         },
+                        onInstall = vm::installDownloaded,
+                        onGrantPermission = vm::openInstallPermission,
+                        onCancel = vm::cancelUpdate,
                         onDismiss = vm::dismissUpdate,
                     )
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Al volver de "Instalar apps desconocidas", seguir con la actualización.
+        vm.onResumeUpdate()
     }
 
     /** Contenido del QR que muestra el agente de Windows. */

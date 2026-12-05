@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.2.0",
+    "code": 3,
+    "date": "2026-12-05",
+    "items": [
+      "Apagar desde fuera de casa con Alexa: nuevo «Enlace de Alexa para apagar» en Ajustes → Fuera de casa.",
+      "Fuera de la Wi-Fi de casa, si el PC no se puede consultar, la app muestra «Fuera de casa» en lugar de «Apagado» y ofrece «Apagar con Alexa».",
+      "Actualizaciones dentro de la app: al pulsar Actualizar se descarga la versión nueva con barra de progreso y se abre el instalador de Android (la primera vez pide permiso para instalar apps)."
+    ]
+  },
+  {
     "version": "1.1.0",
     "code": 2,
     "date": "2026-12-05",

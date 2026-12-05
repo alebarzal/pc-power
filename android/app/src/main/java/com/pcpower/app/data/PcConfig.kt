@@ -30,6 +30,8 @@ data class PcConfig(
      * Fuera de casa, abrirlo lanza una rutina que enciende el PC desde el Echo. Opcional.
      */
     val alexaUrl: String = "",
+    /** Igual que [alexaUrl], pero para una rutina que apaga el PC. Opcional. */
+    val alexaOffUrl: String = "",
 ) {
     val isConfigured: Boolean get() = ip.isNotBlank() && token.isNotBlank()
     val displayName: String get() = name.ifBlank { "Mi PC" }

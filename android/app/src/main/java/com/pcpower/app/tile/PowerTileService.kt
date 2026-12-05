@@ -45,6 +45,7 @@ class PowerTileService : TileService() {
                     st.online == true && st.confirmingOff -> "¿Apagar? Toca otra vez"
                     st.error != null -> st.error
                     st.online == true -> "Encendido"
+                    st.online == false && st.away -> "Fuera de casa"
                     st.online == false -> "Apagado"
                     else -> ""
                 }
