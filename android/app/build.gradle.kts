@@ -22,13 +22,13 @@ android {
         applicationId = "com.pcpower.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
 
         // Repositorio de GitHub donde se publican las releases (aviso de actualización).
         buildConfigField("String", "GITHUB_REPO", "\"alebarzal/pc-power\"")
         // Última versión del agente de Windows que conoce esta app.
-        buildConfigField("String", "AGENT_LATEST", "\"1.0.0\"")
+        buildConfigField("String", "AGENT_LATEST", "\"1.1.0\"")
     }
 
     signingConfigs {
@@ -79,6 +79,8 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons)
     debugImplementation(libs.compose.ui.tooling)
+
+    testImplementation("junit:junit:4.13.2")
 
     implementation(libs.datastore.preferences)
     implementation(libs.work.runtime.ktx)

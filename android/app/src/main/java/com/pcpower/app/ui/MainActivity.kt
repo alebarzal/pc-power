@@ -137,6 +137,10 @@ class MainActivity : ComponentActivity() {
         val mac: String = "",
         val broadcast: String = "",
         val token: String = "",
+        /** Canal de la nube (agente 1.1.0+); vacío si no tiene. */
+        val cloud: String = "",
+        val broker: String = PcConfig.DEFAULT_BROKER,
+        val bport: Int = PcConfig.DEFAULT_BROKER_PORT,
     )
 
     /** Escáner de Google Play Services: no necesita permiso de cámara. */
@@ -159,6 +163,7 @@ class MainActivity : ComponentActivity() {
                             name = p.name, ip = p.ip, port = p.port,
                             mac = if (PcConfig.isValidMac(p.mac)) PcConfig.normalizeMac(p.mac) else p.mac,
                             broadcast = p.broadcast, token = p.token,
+                            cloudChannel = p.cloud, cloudBroker = p.broker, cloudPort = p.bport,
                         )
                     )
                 }

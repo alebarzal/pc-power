@@ -28,7 +28,7 @@ python -c "import pcpower_agent as a; a.dibujar_icono(True).resize((256,256)).sa
 
 echo Empaquetando con PyInstaller...
 pyinstaller --noconfirm --clean --onefile --noconsole --name PCPower --icon icon.ico ^
-  --hidden-import pystray._win32 pcpower_agent.py || (pause & exit /b 1)
+  --hidden-import pystray._win32 --hidden-import paho.mqtt.client pcpower_agent.py || (pause & exit /b 1)
 
 echo.
 echo Listo: %~dp0dist\PCPower.exe

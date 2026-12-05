@@ -3,3 +3,5 @@ pystray==0.19.5
 Pillow>=10.4
 # QR de configuración
 qrcode==8.0
+# Estado y órdenes desde fuera de casa (MQTT)
+paho-mqtt==2.1.0

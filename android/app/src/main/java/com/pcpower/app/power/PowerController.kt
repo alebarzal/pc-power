@@ -11,6 +11,7 @@ import com.pcpower.app.data.StateStore
 import com.pcpower.app.data.Transition
 import com.pcpower.app.net.AgentClient
 import com.pcpower.app.net.AlexaTrigger
+import com.pcpower.app.net.CloudClient
 import com.pcpower.app.net.AgentResult
 import com.pcpower.app.net.AgentStatus
 import com.pcpower.app.net.NetUtil
@@ -32,20 +33,37 @@ object PowerController {
     /** Tiempo que el widget/tile espera el segundo toque para apagar. */
     const val CONFIRM_WINDOW_MS = 5_000L
 
-    data class Probe(val status: AgentStatus?, val host: String, val via: String)
+    /**
+     * [via]: "local", "remoto" (Tailscale), "nube" (MQTT) o "" si nadie respondió.
+     * [cloudOffline]: la nube ha confirmado que el PC está apagado.
+     */
+    data class Probe(val status: AgentStatus?, val host: String, val via: String, val cloudOffline: Boolean = false)
 
-    /** Pregunta al agente por la IP local y, si hay, por la dirección remota (a la vez). */
-    suspend fun probe(cfg: PcConfig): Probe = coroutineScope {
+    /**
+     * Pregunta a la vez al agente por la IP local, por Tailscale (si hay) y, fuera
+     * de casa, a la nube. Gana la primera fuente por ese orden.
+     */
+    suspend fun probe(context: Context, cfg: PcConfig): Probe = coroutineScope {
+        val atHome = isAtHome(context, cfg)
         val local = async { AgentClient.status(cfg.ip, cfg.port) }
         val remote = async {
             if (cfg.remoteHost.isBlank()) null
             else NetUtil.splitHostPort(cfg.remoteHost, cfg.port).let { (h, p) -> AgentClient.status(h, p) }
         }
+        // En casa manda la red local: la nube solo se consulta fuera.
+        val cloud = async {
+            if (atHome || !cfg.hasCloud) CloudClient.State.Unknown
+            else CloudClient.state(cfg.cloudBroker, cfg.cloudPort, cfg.cloudChannel)
+        }
         val l = local.await()
         if (l != null) return@coroutineScope Probe(l, cfg.ip, "local")
         val r = remote.await()
         if (r != null) return@coroutineScope Probe(r, cfg.remoteHost, "remoto")
-        Probe(null, cfg.ip, "")
+        when (val c = cloud.await()) {
+            is CloudClient.State.Online -> Probe(c.status, cfg.ip, "nube")
+            CloudClient.State.Offline -> Probe(null, cfg.ip, "nube", cloudOffline = true)
+            CloudClient.State.Unknown -> Probe(null, cfg.ip, "")
+        }
     }
 
     /** En casa = Wi-Fi/cable Y en la misma subred que el PC (otro Wi-Fi no cuenta). */
@@ -56,10 +74,11 @@ object PowerController {
     suspend fun refresh(context: Context): PowerState {
         val cfg = ConfigRepository.get(context)
         if (!cfg.isConfigured) return StateStore.get(context)
-        val p = probe(cfg)
+        val p = probe(context, cfg)
         val now = System.currentTimeMillis()
         val online = p.status != null
-        val away = !online && !isAtHome(context, cfg)
+        // Fuera de casa y sin ninguna fuente que sepa el estado: desconocido.
+        val away = !online && !p.cloudOffline && !isAtHome(context, cfg)
         val state = StateStore.update(context) { s ->
             var n = s.copy(
                 online = online,
@@ -118,12 +137,12 @@ object PowerController {
         // Fuera de casa sin relé (o si el relé no responde): rutina de Alexa.
         if (!onLan && cfg.alexaUrl.isNotBlank()) {
             if (!AlexaTrigger.fire(cfg.alexaUrl)) return fail(context, "Alexa no ha respondido")
-            if (cfg.remoteHost.isNotBlank()) {
-                // Con Tailscale se puede confirmar que el PC arranca.
+            if (cfg.remoteHost.isNotBlank() || cfg.hasCloud) {
+                // Con Tailscale o la nube se puede confirmar que el PC arranca.
                 ConfirmWorker.enqueue(context)
                 return Result.success(Unit)
             }
-            // Sin Tailscale no hay forma de comprobarlo: se da por enviado.
+            // Sin forma de comprobarlo: se da por enviado.
             StateStore.update(context) { it.copy(transition = Transition.NONE, error = null) }
             notifyViews(context)
             return Result.failure(IllegalStateException("Orden enviada a Alexa: el PC se está encendiendo"))
@@ -142,9 +161,19 @@ object PowerController {
         val cfg = ConfigRepository.get(context)
         if (!cfg.isConfigured) return fail(context, "Configura el PC en Ajustes")
         startTransition(context, Transition.STOPPING)
-        val p = probe(cfg)
-        if (p.status == null && cfg.alexaOffUrl.isNotBlank() && !isAtHome(context, cfg)) {
-            // Fuera de casa sin Tailscale: no se sabe el estado, se pide a Alexa que lo apague.
+        val p = probe(context, cfg)
+        if (p.via == "nube" && p.status != null) {
+            // Fuera de casa: orden firmada por la nube.
+            val action = cfg.offAction.path.removePrefix("/")
+            return if (CloudClient.sendOrder(cfg.cloudBroker, cfg.cloudPort, cfg.cloudChannel, cfg.token, action)) {
+                ConfirmWorker.enqueue(context)
+                Result.success(Unit)
+            } else {
+                fail(context, "No se ha podido mandar la orden por internet")
+            }
+        }
+        if (p.status == null && !p.cloudOffline && cfg.alexaOffUrl.isNotBlank() && !isAtHome(context, cfg)) {
+            // Fuera de casa sin forma de saber el estado: se pide a Alexa que lo apague.
             if (!AlexaTrigger.fire(cfg.alexaOffUrl)) return fail(context, "Alexa no ha respondido")
             StateStore.update(context) { it.copy(transition = Transition.NONE, error = null) }
             notifyViews(context)
@@ -167,10 +196,14 @@ object PowerController {
     /** Cancela un apagado programado (shutdown /a). */
     suspend fun cancelShutdown(context: Context): Boolean {
         val cfg = ConfigRepository.get(context)
-        val p = probe(cfg)
+        val p = probe(context, cfg)
         if (p.status == null) return false
-        val (host, port) = NetUtil.splitHostPort(p.host, cfg.port)
-        val ok = AgentClient.post(host, port, "/cancel", cfg.token) == AgentResult.Ok
+        val ok = if (p.via == "nube") {
+            CloudClient.sendOrder(cfg.cloudBroker, cfg.cloudPort, cfg.cloudChannel, cfg.token, "cancel")
+        } else {
+            val (host, port) = NetUtil.splitHostPort(p.host, cfg.port)
+            AgentClient.post(host, port, "/cancel", cfg.token) == AgentResult.Ok
+        }
         if (ok) {
             StateStore.update(context) { it.copy(transition = Transition.NONE, online = true, error = null) }
             notifyViews(context)

@@ -76,7 +76,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         polling = viewModelScope.launch {
             while (isActive) {
                 runCatching { PowerController.refresh(ctx) }
-                delay(if (state.value.transition != Transition.NONE) 2_000 else 3_000)
+                val s = state.value
+                delay(
+                    when {
+                        s.transition != Transition.NONE -> 2_000
+                        // Fuera de casa cada consulta abre una conexión al broker: más espaciadas.
+                        s.via == "nube" || s.away -> 8_000
+                        else -> 3_000
+                    }
+                )
             }
         }
     }

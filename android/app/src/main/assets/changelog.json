@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.3.0",
+    "code": 4,
+    "date": "2026-12-05",
+    "items": [
+      "Estado del PC desde fuera de casa, sin VPN: el botón, el widget y Ajustes rápidos muestran si está encendido o apagado estés donde estés.",
+      "Apagar desde fuera de casa con el mismo botón (mantener pulsado), igual que en casa. La orden va firmada con tu token y caduca a los 2 minutos.",
+      "Al encender con Alexa desde fuera, la app confirma cuándo ha arrancado el PC.",
+      "Necesita el agente de Windows 1.1.0: instálalo y vuelve a escanear su QR."
+    ]
+  },
+  {
     "version": "1.2.0",
     "code": 3,
     "date": "2026-12-05",

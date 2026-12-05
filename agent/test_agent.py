@@ -5,6 +5,8 @@ funciones que solo anotan la llamada.
     python -m unittest test_agent -v
 """
 
+import hashlib
+import hmac
 import json
 import socket
 import tempfile
@@ -114,6 +116,62 @@ class PruebasAgente(unittest.TestCase):
     def test_broadcast(self):
         self.assertEqual(agente.broadcast_de("192.168.1.50", 24), "192.168.1.255")
         self.assertEqual(agente.broadcast_de("10.0.5.7", 16), "10.0.255.255")
+
+    def test_config_crea_canal_nube(self):
+        canal = self.cfg["cloud_channel"]
+        self.assertEqual(len(canal), 32)
+        int(canal, 16)  # hexadecimal
+        guardado = json.loads(self.ruta.read_text(encoding="utf-8"))
+        self.assertEqual(guardado["cloud_channel"], canal)
+        self.assertEqual(agente.temas_nube(canal),
+                         (f"pcpower/{canal}/estado", f"pcpower/{canal}/orden"))
+
+    def orden(self, accion="shutdown", ts=None, nonce="0123456789abcdef", token=None):
+        ts = int(time.time()) if ts is None else ts
+        firma = agente.firmar_orden(token or self.cfg["token"], accion, ts, nonce)
+        return {"action": accion, "ts": ts, "nonce": nonce, "sig": firma}
+
+    def test_orden_nube_valida(self):
+        vistos = {}
+        for accion, ruta in agente.ORDENES_NUBE.items():
+            self.assertEqual(agente.validar_orden(self.cfg, self.orden(accion, nonce=f"nonce-{accion}"), vistos),
+                             ruta)
+
+    def test_orden_nube_rechazos(self):
+        ahora = int(time.time())
+        casos = {
+            "firma de otro token": self.orden(token="otro-token"),
+            "caducada": self.orden(ts=ahora - agente.VENTANA_ORDEN - 5),
+            "del futuro": self.orden(ts=ahora + agente.VENTANA_ORDEN + 5),
+            "acción desconocida": self.orden(accion="format"),
+            "nonce corto": self.orden(nonce="abc"),
+            "ts no entero": {**self.orden(), "ts": "123"},
+        }
+        for nombre, datos in casos.items():
+            self.assertIsNone(agente.validar_orden(self.cfg, datos, {}), nombre)
+        # Firma manipulada: cambiar la acción invalida la firma.
+        datos = self.orden("cancel")
+        datos["action"] = "shutdown"
+        self.assertIsNone(agente.validar_orden(self.cfg, datos, {}))
+
+    def test_orden_nube_no_se_repite(self):
+        vistos = {}
+        datos = self.orden(nonce="repetido-1234")
+        self.assertEqual(agente.validar_orden(self.cfg, datos, vistos), "/shutdown")
+        self.assertIsNone(agente.validar_orden(self.cfg, datos, vistos))
+
+    def test_estado_nube(self):
+        e = agente.estado_nube(self.cfg)
+        self.assertTrue(e["online"])
+        self.assertEqual(e["version"], agente.VERSION)
+        self.assertLessEqual(e["boot"], int(time.time()))
+
+    def test_firma_compatible_con_la_app(self):
+        # Mismo vector que FirmaTest.kt en la app Android.
+        self.assertEqual(
+            agente.firmar_orden("token-de-prueba", "shutdown", 1700000000, "0123456789abcdef"),
+            hmac.new(b"token-de-prueba", b"shutdown|1700000000|0123456789abcdef", hashlib.sha256).hexdigest(),
+        )
 
     def test_paquete_magico(self):
         p = agente.paquete_magico("aa-bb-cc-dd-ee-ff")

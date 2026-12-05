@@ -166,6 +166,7 @@ fun HomeScreen(
                 if (state.lastChecked > 0) add("Comprobado ${ago(now - state.lastChecked)}")
                 if (state.online == true && state.uptime.isNotBlank()) add("encendido hace ${state.uptime}")
                 if (state.via == "remoto") add("vía Tailscale")
+                if (state.via == "nube") add("vía internet")
             }.joinToString(" · ")
             if (details.isNotEmpty()) {
                 Text(

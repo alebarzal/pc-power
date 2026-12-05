@@ -20,15 +20,24 @@ Modos de arranque:
   --config RUTA            -> usa otro config.json (la tarea de sistema la usa para
                               leer el mismo archivo que el usuario)
 
+Fuera de casa (sin VPN), el agente se conecta a un broker MQTT público por TLS
+(broker.hivemq.com) en un canal secreto aleatorio:
+  * pcpower/<canal>/estado  -> mensaje retenido {"online": true, ...}; si el PC se
+                               apaga o pierde la conexión, el broker publica
+                               {"online": false} (último deseo, "last will").
+  * pcpower/<canal>/orden   -> órdenes de la app firmadas con HMAC-SHA256 del token
+                               (el token nunca viaja), válidas 2 minutos y de un solo uso.
+
 La configuración vive en %APPDATA%\\PCPower\\config.json.
 Solo usa la biblioteca estándar para el servidor; pystray, Pillow y qrcode
-son para el icono de la bandeja y el QR.
+son para el icono de la bandeja y el QR, y paho-mqtt para la nube.
 """
 
 from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
 import hmac
 import html
 import json
@@ -47,9 +56,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PUERTO_POR_DEFECTO = 8765
 NOMBRE_APP = "PC Power"
+BROKER_POR_DEFECTO = "broker.hivemq.com"
+PUERTO_MQTT_POR_DEFECTO = 8883  # MQTT sobre TLS
+# Segundos que una orden de la nube sigue siendo válida (y que se recuerda su nonce).
+VENTANA_ORDEN = 120
 
 # Al empaquetar con --noconsole no hay stdout/stderr: los redirigimos a nulo
 # para que ninguna escritura accidental tumbe el proceso.
@@ -82,6 +95,11 @@ CONFIG_INICIAL = {
     "kill_before_shutdown": [],
     # Nombre que verá la app. Vacío = nombre del equipo.
     "name": "",
+    # Estado y órdenes desde fuera de casa por un broker MQTT público (ver arriba).
+    "cloud": True,
+    "cloud_channel": "",
+    "cloud_broker": BROKER_POR_DEFECTO,
+    "cloud_port": PUERTO_MQTT_POR_DEFECTO,
 }
 
 
@@ -93,10 +111,17 @@ def cargar_config(ruta: Path) -> dict:
             datos.update(json.loads(ruta.read_text(encoding="utf-8")))
         except (OSError, ValueError) as e:
             log.error("No se pudo leer %s: %s (se usan valores por defecto)", ruta, e)
+    cambiado = False
     if not datos.get("token"):
         datos["token"] = secrets.token_urlsafe(24)
-        guardar_config(ruta, datos)
+        cambiado = True
         log.info("Configuración creada en %s", ruta)
+    if not datos.get("cloud_channel"):
+        # 128 bits aleatorios: nadie puede adivinar el canal.
+        datos["cloud_channel"] = secrets.token_hex(16)
+        cambiado = True
+    if cambiado:
+        guardar_config(ruta, datos)
     return datos
 
 
@@ -152,14 +177,19 @@ def broadcast_de(ip: str, prefijo: int) -> str:
     return ".".join(str((b >> s) & 0xFF) for s in (24, 16, 8, 0))
 
 
-def tiempo_encendido() -> str:
-    """Tiempo desde el arranque de Windows, en texto ("2 h 13 min")."""
+def segundos_encendido() -> int:
+    """Segundos desde el arranque de Windows."""
     try:
         ms = ctypes.windll.kernel32.GetTickCount64
         ms.restype = ctypes.c_ulonglong
-        segundos = int(ms() // 1000)
+        return int(ms() // 1000)
     except (AttributeError, OSError):
-        segundos = int(time.monotonic())
+        return int(time.monotonic())
+
+
+def tiempo_encendido() -> str:
+    """Tiempo desde el arranque de Windows, en texto ("2 h 13 min")."""
+    segundos = segundos_encendido()
     dias, resto = divmod(segundos, 86400)
     horas, resto = divmod(resto, 3600)
     minutos = resto // 60
@@ -331,6 +361,142 @@ def crear_servidor(cfg: dict) -> ThreadingHTTPServer | None:
 
 
 # ---------------------------------------------------------------------------
+# Nube (MQTT): estado y órdenes desde fuera de casa, sin VPN
+# ---------------------------------------------------------------------------
+
+# Nombre de la orden en la nube -> ruta de ACCIONES.
+ORDENES_NUBE = {"shutdown": "/shutdown", "sleep": "/sleep", "hibernate": "/hibernate", "cancel": "/cancel"}
+
+
+def temas_nube(canal: str) -> tuple[str, str]:
+    """(tema de estado, tema de órdenes) del canal."""
+    return f"pcpower/{canal}/estado", f"pcpower/{canal}/orden"
+
+
+def firmar_orden(token: str, accion: str, ts: int, nonce: str) -> str:
+    """HMAC-SHA256 en hexadecimal de "accion|ts|nonce" con el token como clave."""
+    return hmac.new(token.encode(), f"{accion}|{ts}|{nonce}".encode(), hashlib.sha256).hexdigest()
+
+
+def validar_orden(cfg: dict, datos: dict, vistos: dict, ahora: float | None = None) -> str | None:
+    """
+    Devuelve la ruta de ACCIONES si la orden es auténtica, reciente y no repetida;
+    None si no. [vistos] guarda los nonce ya usados (nonce -> instante).
+    """
+    ahora = time.time() if ahora is None else ahora
+    token = str(cfg.get("token", ""))
+    accion = str(datos.get("action", ""))
+    ts = datos.get("ts")
+    nonce = str(datos.get("nonce", ""))
+    firma = str(datos.get("sig", ""))
+    if not token or accion not in ORDENES_NUBE:
+        return None
+    if isinstance(ts, bool) or not isinstance(ts, int) or not 8 <= len(nonce) <= 64:
+        return None
+    if abs(ahora - ts) > VENTANA_ORDEN:
+        return None
+    if not hmac.compare_digest(firmar_orden(token, accion, ts, nonce), firma):
+        return None
+    for n, t in list(vistos.items()):
+        if ahora - t > VENTANA_ORDEN * 2:
+            del vistos[n]
+    if nonce in vistos:
+        return None
+    vistos[nonce] = ahora
+    return ORDENES_NUBE[accion]
+
+
+def estado_nube(cfg: dict) -> dict:
+    """Mensaje retenido de "encendido". La app calcula el tiempo encendido con "boot"."""
+    return {
+        "online": True,
+        "hostname": nombre_pc(cfg),
+        "version": VERSION,
+        "boot": int(time.time()) - segundos_encendido(),
+    }
+
+
+class Nube:
+    """Conexión MQTT persistente (paho reconecta sola tras cortes o suspensión)."""
+
+    def __init__(self, cfg: dict):
+        import paho.mqtt.client as mqtt  # solo hace falta aquí
+
+        self.cfg = cfg
+        self.vistos: dict = {}
+        self.conectado = False
+        self.t_estado, self.t_orden = temas_nube(cfg["cloud_channel"])
+        self.cliente = mqtt.Client(
+            mqtt.CallbackAPIVersion.VERSION2,
+            client_id=f"pcpower-agente-{secrets.token_hex(6)}",
+            clean_session=True,
+        )
+        self.cliente.tls_set()  # TLS con los certificados del sistema
+        # Si la conexión se corta (PC apagado, suspendido, sin red), el broker lo publica.
+        self.cliente.will_set(self.t_estado, json.dumps({"online": False}), qos=1, retain=True)
+        self.cliente.reconnect_delay_set(min_delay=2, max_delay=60)
+        self.cliente.on_connect = self._al_conectar
+        self.cliente.on_disconnect = self._al_desconectar
+        self.cliente.on_message = self._al_recibir
+
+    def iniciar(self) -> None:
+        broker = str(self.cfg.get("cloud_broker") or BROKER_POR_DEFECTO)
+        puerto = int(self.cfg.get("cloud_port") or PUERTO_MQTT_POR_DEFECTO)
+        self.cliente.connect_async(broker, puerto, keepalive=30)
+        self.cliente.loop_start()
+        log.info("Nube: conectando a %s:%s", broker, puerto)
+
+    def detener(self) -> None:
+        """Salida limpia: publica "apagado" (el broker no manda el last will)."""
+        try:
+            if self.conectado:
+                self.cliente.publish(self.t_estado, json.dumps({"online": False}), qos=1,
+                                     retain=True).wait_for_publish(3)
+            self.cliente.disconnect()
+        finally:
+            self.cliente.loop_stop()
+
+    def _al_conectar(self, cliente, _userdata, _flags, codigo, _props=None):
+        if codigo.is_failure:
+            log.warning("Nube: conexión rechazada (%s)", codigo)
+            return
+        self.conectado = True
+        cliente.publish(self.t_estado, json.dumps(estado_nube(self.cfg)), qos=1, retain=True)
+        cliente.subscribe(self.t_orden, qos=1)
+        log.info("Nube: conectada")
+
+    def _al_desconectar(self, _cliente, _userdata, _flags, codigo, _props=None):
+        self.conectado = False
+        log.info("Nube: desconectada (%s); se reintentará", codigo)
+
+    def _al_recibir(self, _cliente, _userdata, msg):
+        try:
+            datos = json.loads(msg.payload[:2048])
+            if not isinstance(datos, dict):
+                return
+        except ValueError:
+            return
+        ruta = validar_orden(self.cfg, datos, self.vistos)
+        if not ruta:
+            log.warning("Nube: orden rechazada (firma, caducidad o repetida)")
+            return
+        log.info("Nube: orden %s", ruta)
+        threading.Timer(1.0, lambda: ACCIONES[ruta](self.cfg)).start()
+
+
+def iniciar_nube(cfg: dict) -> Nube | None:
+    if not cfg.get("cloud", True) or not cfg.get("cloud_channel"):
+        return None
+    try:
+        nube = Nube(cfg)
+        nube.iniciar()
+        return nube
+    except Exception as e:  # noqa: BLE001 (sin nube el agente sigue funcionando en casa)
+        log.exception("Nube: no se pudo iniciar: %s", e)
+        return None
+
+
+# ---------------------------------------------------------------------------
 # QR de configuración
 # ---------------------------------------------------------------------------
 
@@ -346,6 +512,10 @@ def datos_qr(cfg: dict) -> dict:
         "mac": adaptador["mac"],
         "broadcast": broadcast_de(ip, adaptador["prefix"]),
         "token": cfg["token"],
+        # Nube: canal secreto, broker y puerto (vacío si está desactivada).
+        "cloud": cfg.get("cloud_channel", "") if cfg.get("cloud", True) else "",
+        "broker": str(cfg.get("cloud_broker") or BROKER_POR_DEFECTO),
+        "bport": int(cfg.get("cloud_port") or PUERTO_MQTT_POR_DEFECTO),
         "_media": adaptador["media"],
         "_adapter": adaptador["adapter"],
     }
@@ -374,6 +544,8 @@ def generar_pagina_qr(cfg: dict, ruta_config: Path) -> Path:
         for k, v in (("Nombre", d["name"]), ("IP", d["ip"]), ("Puerto", d["port"]),
                      ("MAC", d["mac"] or "?"), ("Broadcast", d["broadcast"]),
                      ("Adaptador", d["_adapter"] or "?"), ("Token", d["token"]),
+                     ("Estado fuera de casa", f"{d['broker']} (canal secreto)" if d["cloud"]
+                      else "desactivado"),
                      ("Versión del agente", VERSION))
     )
     pagina = f"""<!DOCTYPE html>
@@ -396,7 +568,7 @@ La app se configurará sola.</p>
 <div class="qr">{svg}</div>
 <table>{filas}</table>
 <p style="margin-top:24px;font-size:13px">Configuración: <code>{html.escape(str(ruta_config))}</code><br>
-Guarda el token en secreto: quien lo tenga puede apagar este PC desde tu red.</p>
+Guarda el token en secreto: quien lo tenga puede apagar este PC.</p>
 </main></body></html>"""
     destino = ruta_config.parent / "qr.html"
     destino.write_text(pagina, encoding="utf-8")
@@ -506,9 +678,12 @@ def main() -> None:
         return
 
     servidor = crear_servidor(cfg)
+    nube = None
     if servidor:
         log.info("%s %s escuchando en el puerto %s", NOMBRE_APP, VERSION, cfg["port"])
         threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        # Solo el proceso que tiene el puerto se conecta a la nube (no dos a la vez).
+        nube = iniciar_nube(cfg)
 
     if args.service:
         if not servidor:
@@ -518,11 +693,15 @@ def main() -> None:
                 time.sleep(3600)
         except KeyboardInterrupt:
             servidor.shutdown()
+            if nube:
+                nube.detener()
         return
 
     if primera_vez:
         mostrar_qr(cfg, ruta)
     ejecutar_bandeja(cfg, ruta, servidor)
+    if nube:
+        nube.detener()
 
 
 if __name__ == "__main__":

@@ -32,11 +32,22 @@ data class PcConfig(
     val alexaUrl: String = "",
     /** Igual que [alexaUrl], pero para una rutina que apaga el PC. Opcional. */
     val alexaOffUrl: String = "",
+    /**
+     * Canal secreto del agente en el broker MQTT (llega con el QR, agente 1.1.0+).
+     * Con él la app sabe el estado del PC y lo apaga desde fuera de casa, sin VPN.
+     */
+    val cloudChannel: String = "",
+    val cloudBroker: String = DEFAULT_BROKER,
+    val cloudPort: Int = DEFAULT_BROKER_PORT,
 ) {
     val isConfigured: Boolean get() = ip.isNotBlank() && token.isNotBlank()
+    val hasCloud: Boolean get() = cloudChannel.isNotBlank() && cloudBroker.isNotBlank()
     val displayName: String get() = name.ifBlank { "Mi PC" }
 
     companion object {
+        const val DEFAULT_BROKER = "broker.hivemq.com"
+        const val DEFAULT_BROKER_PORT = 8883
+
         private val MAC_RE = Regex("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 
         fun isValidMac(mac: String) = MAC_RE.matches(mac.trim())

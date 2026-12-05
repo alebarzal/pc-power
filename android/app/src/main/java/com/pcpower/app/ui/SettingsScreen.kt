@@ -100,6 +100,10 @@ fun SettingsScreen(
     var relayToken by rememberSaveable { mutableStateOf(initial.relayToken) }
     var alexaUrl by rememberSaveable { mutableStateOf(initial.alexaUrl) }
     var alexaOffUrl by rememberSaveable { mutableStateOf(initial.alexaOffUrl) }
+    // La nube llega con el QR del agente; no se edita a mano.
+    var cloudChannel by rememberSaveable { mutableStateOf(initial.cloudChannel) }
+    var cloudBroker by rememberSaveable { mutableStateOf(initial.cloudBroker) }
+    var cloudPort by rememberSaveable { mutableIntStateOf(initial.cloudPort) }
     var showAlexaUrl by rememberSaveable { mutableStateOf(false) }
     var remoteOpen by rememberSaveable {
         mutableStateOf(
@@ -134,6 +138,9 @@ fun SettingsScreen(
         relayToken = relayToken.trim(),
         alexaUrl = alexaUrl.trim(),
         alexaOffUrl = alexaOffUrl.trim(),
+        cloudChannel = cloudChannel,
+        cloudBroker = cloudBroker,
+        cloudPort = cloudPort,
     )
     val valid = !macError && !ipError && !bcError && !portError && !alexaError && !alexaOffError
     val changed = current() != initial
@@ -141,6 +148,7 @@ fun SettingsScreen(
     fun apply(cfg: PcConfig) {
         name = cfg.name; mac = cfg.mac; ip = cfg.ip; port = cfg.port.toString(); token = cfg.token
         broadcast = cfg.broadcast; broadcastAuto = cfg.broadcast.isBlank()
+        cloudChannel = cfg.cloudChannel; cloudBroker = cfg.cloudBroker; cloudPort = cfg.cloudPort
     }
 
     fun save() {
@@ -294,10 +302,20 @@ fun SettingsScreen(
             AnimatedVisibility(remoteOpen) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        "Con Tailscale en el móvil y en el PC, la app puede consultar y apagar el PC desde " +
-                            "cualquier sitio. Para ENCENDERLO hace falta otro equipo siempre encendido en casa " +
-                            "con el agente instalado (relé), o un Echo con Alexa (ver abajo). " +
-                            "Sin ninguno de los dos, fuera de casa solo se podrá apagar.",
+                        if (cloudChannel.isNotBlank())
+                            "✔ Estado por internet activado: fuera de casa la app sabe si el PC está " +
+                                "encendido y lo apaga sin VPN (vía $cloudBroker)."
+                        else
+                            "Estado por internet desactivado: instala el agente 1.1.0 o posterior y vuelve a " +
+                                "escanear su QR para ver el estado y apagar el PC desde fuera de casa sin VPN.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (cloudChannel.isNotBlank()) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "Para ENCENDERLO desde fuera hace falta algo siempre encendido en casa: un Echo con " +
+                            "Alexa (ver abajo) u otro equipo con el agente (relé). Tailscale es otra forma " +
+                            "opcional de llegar al PC.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

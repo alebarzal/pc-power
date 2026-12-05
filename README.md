@@ -142,7 +142,7 @@ El escáner de QR es el de Google Play Services: no pide permiso de cámara.
 - Nombre, MAC (`AA:BB:CC:DD:EE:FF`), IP y broadcast (se rellena solo a partir de la IP; editable).
 - Puerto y token del agente.
 - **Al apagar**: Apagar / Suspender / Hibernar.
-- **Fuera de casa (Tailscale, opcional)**: dirección del PC en Tailscale y un **relé** para encender (ver abajo).
+- **Fuera de casa**: estado por internet (llega con el QR), y opcionalmente Tailscale, relé y enlaces de Alexa (ver sección 5).
 - Todo se guarda **cifrado** (AES-GCM con clave del Android Keystore).
 
 ---
@@ -167,7 +167,20 @@ Si no apaga o sale "Apagado" con el PC encendido:
 
 ---
 
-## 5. Fuera de casa con Tailscale (opcional)
+## 5. Fuera de casa
+
+### Estado y apagado por internet (sin VPN, recomendado)
+
+Desde el agente 1.1.0 y la app 1.3.0 no hace falta nada más: al escanear el QR del agente, la app recibe un **canal secreto** (128 bits aleatorios) en un broker MQTT público ([broker.hivemq.com](https://www.hivemq.com/mqtt/public-mqtt-broker/), por TLS en el puerto 8883).
+
+- El agente deja publicado en `pcpower/<canal>/estado` que el PC está encendido. Si el PC se apaga, se suspende o se queda sin red, el broker publica solo `{"online": false}` (el *last will* de MQTT), en menos de un segundo si el apagado es normal y en unos 45 s si se corta de golpe.
+- Fuera de casa, la app lee ese estado (cada 8 s con la app abierta), así que el botón, el widget y Ajustes rápidos muestran si el PC está encendido, y **mantener pulsado apaga** igual que en casa.
+- Las órdenes (`pcpower/<canal>/orden`) van firmadas con HMAC-SHA256 del token: el token nunca sale del móvil ni del PC, cada orden caduca a los 2 minutos y no se puede repetir.
+- Quien no conozca el canal no ve nada; quien lo conozca solo ve si el PC está encendido, su nombre y desde cuándo. Para desactivarlo, pon `"cloud": false` en `config.json` y reinicia el agente.
+
+Para **encender** desde fuera sigue haciendo falta algo siempre encendido en casa: Alexa (abajo) o un relé.
+
+### Con Tailscale (opcional)
 
 1. Instala [Tailscale](https://tailscale.com) en el PC y en el móvil con la misma cuenta.
 2. En la app, **Ajustes → Fuera de casa**, pon la IP de Tailscale del PC (`100.x.y.z`) o su nombre.
@@ -192,9 +205,9 @@ Si ya enciendes y apagas el PC con Alexa mediante una skill (p. ej. RemoteRelay)
 
 Cuando el móvil no está en la Wi-Fi de casa (otra red o datos móviles):
 
-- **Encender**: el botón grande usa el relé si lo hay y, si no, Alexa.
-- **Apagar**: con Tailscale, la app habla con el agente como en casa. Sin Tailscale no puede saber si el PC está encendido, así que muestra **«Fuera de casa»** y un botón **«Apagar con Alexa»** (pide confirmación).
-- Con Tailscale configurado la app confirma que el PC ha arrancado; sin él, solo avisa de que la orden se ha enviado.
+- **Encender**: el botón grande usa el relé si lo hay y, si no, Alexa. Con el estado por internet (o Tailscale) la app confirma cuándo ha arrancado.
+- **Apagar**: por internet o Tailscale, la app habla con el agente como en casa. Si no puede saber el estado (agente sin nube, sin conexión con el broker), muestra **«Fuera de casa»** y un botón **«Apagar con Alexa»** (pide confirmación).
+- **Sin sonido de timbre**: cada disparador aparece en Alexa como un timbre. En la app de Alexa → **Dispositivos** → el timbre → ⚙️ → **Notificaciones**, desactiva el anuncio del timbre en los dos.
 
 ---
 
