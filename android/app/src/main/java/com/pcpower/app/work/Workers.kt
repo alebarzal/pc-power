@@ -21,8 +21,11 @@ import java.util.concurrent.TimeUnit
 class ConfirmWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val start = System.currentTimeMillis()
-        while (System.currentTimeMillis() - start < PowerController.TIMEOUT_MS + 10_000) {
+        // Con el respaldo de Alexa el plazo vuelve a empezar al lanzarlo.
+        val limit = PowerController.TIMEOUT_MS + PowerController.ALEXA_FALLBACK_MS + 10_000
+        while (System.currentTimeMillis() - start < limit) {
             delay(3_000)
+            PowerController.alexaFallbackIfDue(applicationContext)
             val s = PowerController.refresh(applicationContext)
             if (s.transition == Transition.NONE) break
         }

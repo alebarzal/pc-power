@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.4.2",
+    "code": 7,
+    "date": "2026-12-09",
+    "items": [
+      "Arreglado: fuera de casa, conectado a un Wi-Fi con la misma numeración que el de casa (192.168.1.x es muy común), la app creía estar en casa: daba el PC por apagado, no lo apagaba y no usaba Alexa para encenderlo.",
+      "El estado se consulta siempre por internet cuando el PC no responde en la red local, estés donde estés.",
+      "Al encender con Wake-on-LAN, si el PC no arranca en 30 segundos se lanza también la rutina de Alexa."
+    ]
+  },
+  {
     "version": "1.4.1",
     "code": 6,
     "date": "2026-12-05",

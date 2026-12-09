@@ -20,6 +20,8 @@ import com.pcpower.app.tile.PowerTileService
 import com.pcpower.app.widget.PowerWidget
 import com.pcpower.app.work.ConfirmWorker
 import com.pcpower.app.work.ResetConfirmWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
@@ -41,20 +43,27 @@ object PowerController {
      */
     data class Probe(val status: AgentStatus?, val host: String, val via: String, val cloudOffline: Boolean = false)
 
+    /** Espera tras un Wake-on-LAN "en casa" antes de probar también con Alexa. */
+    const val ALEXA_FALLBACK_MS = 30_000L
+
     /**
-     * Pregunta a la vez al agente por la IP local, por Tailscale (si hay) y, fuera
-     * de casa, a la nube. Gana la primera fuente por ese orden.
+     * Pregunta a la vez al agente por la IP local, por Tailscale (si hay) y a la
+     * nube. Gana la primera fuente por ese orden.
+     *
+     * La nube se consulta siempre, también "en casa": otro Wi-Fi con la misma
+     * numeración (192.168.1.x es muy común) parece la red de casa y, sin la nube,
+     * la app daría el PC por apagado.
      */
     suspend fun probe(context: Context, cfg: PcConfig): Probe = coroutineScope {
-        val atHome = isAtHome(context, cfg)
         val local = async { AgentClient.status(cfg.ip, cfg.port) }
         val remote = async {
             if (cfg.remoteHost.isBlank()) null
             else NetUtil.splitHostPort(cfg.remoteHost, cfg.port).let { (h, p) -> AgentClient.status(h, p) }
         }
-        // En casa manda la red local: la nube solo se consulta fuera.
-        val cloud = async {
-            if (atHome || !cfg.hasCloud) CloudClient.State.Unknown
+        // Fuera del scope: la lectura MQTT es bloqueante y, si el agente responde
+        // por la red local, no hay que esperarla para devolver el resultado.
+        val cloud = CoroutineScope(Dispatchers.IO).async {
+            if (!cfg.hasCloud) CloudClient.State.Unknown
             else CloudClient.state(cfg.cloudBroker, cfg.cloudPort, cfg.cloudChannel)
         }
         val l = local.await()
@@ -104,10 +113,30 @@ object PowerController {
                 }
                 Transition.NONE -> Unit
             }
+            if (n.transition != Transition.STARTING) n = n.copy(alexaFallback = false)
             n
         }
         notifyViews(context)
         return state
+    }
+
+    /**
+     * Respaldo del encendido por Wake-on-LAN: si pasados [ALEXA_FALLBACK_MS] el PC
+     * sigue sin arrancar, se lanza la rutina de Alexa (una sola vez) y se da otro
+     * plazo completo para confirmarlo. Lo llama ConfirmWorker en cada vuelta.
+     */
+    suspend fun alexaFallbackIfDue(context: Context) {
+        val s = StateStore.get(context)
+        if (!s.alexaFallback || s.transition != Transition.STARTING) return
+        if (System.currentTimeMillis() - s.transitionStart < ALEXA_FALLBACK_MS) return
+        val cfg = ConfigRepository.get(context)
+        StateStore.update(context) {
+            it.copy(alexaFallback = false, transitionStart = System.currentTimeMillis())
+        }
+        if (cfg.alexaUrl.isBlank()) return
+        if (!AlexaTrigger.fire(cfg.alexaUrl)) {
+            fail(context, "No ha arrancado con Wake-on-LAN y Alexa no ha respondido")
+        }
     }
 
     /** Enciende el PC (Wake-on-LAN y/o relé). */
@@ -133,6 +162,11 @@ object PowerController {
         }
 
         if (relayOk || (onLan && sent > 0)) {
+            if (!relayOk && cfg.alexaUrl.isNotBlank()) {
+                // "En casa" solo por la numeración de la red: si el PC no arranca,
+                // ConfirmWorker probará también con Alexa.
+                StateStore.update(context) { it.copy(alexaFallback = true) }
+            }
             ConfirmWorker.enqueue(context)
             return Result.success(Unit)
         }
@@ -175,8 +209,11 @@ object PowerController {
                 fail(context, "No se ha podido mandar la orden por internet")
             }
         }
-        if (p.status == null && !p.cloudOffline && cfg.alexaOffUrl.isNotBlank() && !isAtHome(context, cfg)) {
-            // Fuera de casa sin forma de saber el estado: se pide a Alexa que lo apague.
+        if (p.status == null && !p.cloudOffline && cfg.alexaOffUrl.isNotBlank() &&
+            (!isAtHome(context, cfg) || StateStore.get(context).online == true)
+        ) {
+            // Sin forma de saber el estado (fuera de casa, o en un Wi-Fi que solo lo
+            // parece porque el PC figuraba encendido): se pide a Alexa que lo apague.
             if (!AlexaTrigger.fire(cfg.alexaOffUrl)) return fail(context, "Alexa no ha respondido")
             StateStore.update(context) { it.copy(transition = Transition.NONE, error = null) }
             notifyViews(context)
@@ -254,6 +291,7 @@ object PowerController {
                 lastAction = t,
                 error = null,
                 confirmOffUntil = 0,
+                alexaFallback = false,
             )
         }
         notifyViews(context)

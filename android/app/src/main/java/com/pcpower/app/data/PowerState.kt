@@ -43,6 +43,12 @@ data class PowerState(
     val away: Boolean = false,
     /** Widget/tile: comprobando el estado antes de decidir (se ve el anillo girando). */
     val checking: Boolean = false,
+    /**
+     * Se encendió por Wake-on-LAN creyendo estar en casa: si el PC no arranca a
+     * tiempo, se lanza también la rutina de Alexa (puede ser otro Wi-Fi con la
+     * misma numeración que el de casa).
+     */
+    val alexaFallback: Boolean = false,
 ) {
     val confirmingOff: Boolean get() = confirmOffUntil > System.currentTimeMillis()
 }
