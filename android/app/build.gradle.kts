@@ -22,13 +22,13 @@ android {
         applicationId = "com.pcpower.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.6.0"
+        versionCode = 12
+        versionName = "1.6.1"
 
         // Repositorio de GitHub donde se publican las releases (aviso de actualización).
         buildConfigField("String", "GITHUB_REPO", "\"alebarzal/pc-power\"")
         // Última versión del agente de Windows que conoce esta app.
-        buildConfigField("String", "AGENT_LATEST", "\"1.1.0\"")
+        buildConfigField("String", "AGENT_LATEST", "\"1.2.0\"")
     }
 
     signingConfigs {

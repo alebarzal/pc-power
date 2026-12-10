@@ -1,8 +1,8 @@
 @echo off
 rem ============================================================
 rem  PC Power - instala el agente
-rem   * copia PCPower.exe a "C:\Program Files\PCPower"
-rem   * tarea programada que lo arranca con Windows (antes de iniciar sesion)
+rem   * copia la carpeta PCPower (PCPower.exe y sus archivos) a "C:\Program Files\PCPower"
+rem   * tarea programada que lo arranca con Windows (antes de iniciar sesion, prioridad alta)
 rem   * icono en la bandeja al iniciar sesion
 rem   * abre el puerto 8765 en el Firewall SOLO para redes privadas
 rem   * muestra el QR para configurar la app
@@ -19,10 +19,12 @@ if errorlevel 1 (
 )
 
 cd /d "%~dp0"
-set "ORIGEN=%~dp0PCPower.exe"
-if not exist "%ORIGEN%" set "ORIGEN=%~dp0dist\PCPower.exe"
-if not exist "%ORIGEN%" (
-  echo [ERROR] No encuentro PCPower.exe. Ejecuta antes build.bat o descargalo de la release.
+rem Carpeta PCPower (PCPower.exe y sus archivos), junto a este .bat o en dist\
+set "ORIGEN=%~dp0PCPower"
+if not exist "%ORIGEN%\PCPower.exe" set "ORIGEN=%~dp0dist\PCPower"
+if not exist "%ORIGEN%\PCPower.exe" (
+  echo [ERROR] No encuentro la carpeta PCPower con PCPower.exe. Ejecuta antes build.bat
+  echo         o descarga y descomprime PCPower-agente.zip de la release.
   pause & exit /b 1
 )
 
@@ -37,8 +39,9 @@ taskkill /f /im PCPower.exe >nul 2>&1
 timeout /t 1 /nobreak >nul
 
 echo Copiando a "%DESTINO%"...
-if not exist "%DESTINO%" mkdir "%DESTINO%"
-copy /y "%ORIGEN%" "%EXE%" >nul || (echo [ERROR] No se pudo copiar. & pause & exit /b 1)
+rem /MIR deja la carpeta igual que el paquete (quita el PCPower.exe antiguo de un solo archivo).
+robocopy "%ORIGEN%" "%DESTINO%" /MIR /NFL /NDL /NJH /NJS /NP >nul
+if errorlevel 8 (echo [ERROR] No se pudo copiar. & pause & exit /b 1)
 
 echo Creando configuracion en "%CONFIG%"...
 "%EXE%" --init --config "%CONFIG%"
@@ -50,7 +53,7 @@ echo Registrando la tarea de arranque (cuenta SYSTEM, sin ventana)...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$a = New-ScheduledTaskAction -Execute '%EXE%' -Argument '--service --config \"%CONFIG%\"';" ^
   "$t = New-ScheduledTaskTrigger -AtStartup;" ^
-  "$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable;" ^
+  "$s = New-ScheduledTaskSettingsSet -Priority 2 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable;" ^
   "$p = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest;" ^
   "Register-ScheduledTask -TaskName 'PC Power Agente' -Action $a -Trigger $t -Settings $s -Principal $p -Description 'Agente de PC Power: apagado remoto y estado' -Force | Out-Null" ^
   || (echo [ERROR] No se pudo crear la tarea programada. & pause & exit /b 1)

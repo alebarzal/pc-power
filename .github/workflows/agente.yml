@@ -1,5 +1,5 @@
 # Prueba y empaqueta el agente de Windows. En cada release adjunta
-# PCPower-agente.zip (PCPower.exe + install.bat + uninstall.bat), así no hace
+# PCPower-agente.zip (carpeta PCPower + install.bat + uninstall.bat), así no hace
 # falta tener Python instalado para usar el agente.
 name: Agente Windows
 
@@ -37,7 +37,7 @@ jobs:
           python -m pip install -r requirements.txt
           python -m unittest test_agent -v
 
-      - name: Compilar PCPower.exe
+      - name: Compilar el agente
         shell: cmd
         run: build.bat ci
 
@@ -45,7 +45,7 @@ jobs:
         shell: pwsh
         run: |
           $cfg = Join-Path $env:RUNNER_TEMP 'pcpower\config.json'
-          $p = Start-Process dist\PCPower.exe -ArgumentList '--service','--config',$cfg -PassThru
+          $p = Start-Process dist\PCPower\PCPower.exe -ArgumentList '--service','--config',$cfg -PassThru
           Start-Sleep 5
           $st = Invoke-RestMethod http://127.0.0.1:8765/status
           $st | ConvertTo-Json
@@ -55,13 +55,19 @@ jobs:
           if (-not $r.ok) { throw 'El token no funciona' }
           try { Invoke-RestMethod -Method Post http://127.0.0.1:8765/shutdown; throw 'Aceptó una orden sin token' }
           catch { if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw } }
+          # Un segundo agente no debe poder quedarse con el mismo puerto.
+          $q = Start-Process dist\PCPower\PCPower.exe -ArgumentList '--service','--config',$cfg -PassThru
+          $null = $q.Handle  # sin esto PowerShell no guarda el código de salida
+          if (-not $q.WaitForExit(15000)) { Stop-Process $q; throw 'Un segundo agente se ha quedado con el puerto' }
+          if ($q.ExitCode -ne 1) { throw "El segundo agente salió con $($q.ExitCode)" }
           Stop-Process $p
 
       - name: Empaquetar
         shell: pwsh
         run: |
           New-Item -ItemType Directory paquete | Out-Null
-          Copy-Item dist\PCPower.exe, install.bat, uninstall.bat paquete\
+          Copy-Item -Recurse dist\PCPower paquete\PCPower
+          Copy-Item install.bat, uninstall.bat paquete\
           Compress-Archive paquete\* PCPower-agente.zip
 
       - uses: actions/upload-artifact@v5

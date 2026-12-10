@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.6.1",
+    "code": 12,
+    "date": "2026-12-10",
+    "items": [
+      "Nuevo agente de Windows 1.2.0, que responde unos 20 s antes al encender el PC: ya no se descomprime en cada arranque y corre con prioridad alta. Descarga PCPower-agente.zip de esta release y ejecuta install.bat.",
+      "Agente 1.2.0: se acabó el apagado doble. El icono de la bandeja ya no actúa como un segundo agente."
+    ]
+  },
+  {
     "version": "1.6.0",
     "code": 11,
     "date": "2026-12-10",

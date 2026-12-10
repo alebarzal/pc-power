@@ -109,6 +109,11 @@ class PruebasAgente(unittest.TestCase):
         self.assertEqual(self.wol[-1][0], "AA:BB:CC:DD:EE:FF")
         self.assertIn("192.168.1.255", self.wol[-1][1])
 
+    def test_puerto_exclusivo(self):
+        # Un segundo agente (el de la bandeja) no puede quedarse también con el
+        # puerto: si pudiera, se conectaría a la nube y las órdenes irían dobles.
+        self.assertIsNone(agente.crear_servidor(self.cfg))
+
     def test_ruta_desconocida(self):
         self.assertEqual(self.pedir("GET", "/nada")[0], 404)
         self.assertEqual(self.pedir("POST", "/nada", token=self.cfg["token"])[0], 404)

@@ -83,11 +83,11 @@ En **Configuración → Red e Internet → Ethernet**, el tipo de perfil de red 
 
 ### Opción B: compilarlo tú
 1. Instala Python 3.10 o superior desde <https://www.python.org/downloads/> marcando **Add python.exe to PATH**.
-2. En la carpeta `agent\`, doble clic en **build.bat** (crea `agent\dist\PCPower.exe`).
+2. En la carpeta `agent\`, doble clic en **build.bat** (crea la carpeta `agent\dist\PCPower\` con `PCPower.exe`).
 3. Doble clic en **install.bat**.
 
 ### Qué hace `install.bat`
-- Copia `PCPower.exe` a `C:\Program Files\PCPower\`.
+- Copia la carpeta del agente (`PCPower.exe` y sus archivos) a `C:\Program Files\PCPower\`. Va en carpeta y no en un solo `.exe` para que arranque al instante al encender el PC (un `.exe` único se descomprime cada vez y tardaba unos 20 s más).
 - Crea la configuración en `%APPDATA%\PCPower\config.json` con un **token** aleatorio.
 - Registra la tarea programada **PC Power Agente**, que arranca el agente **con Windows, antes de iniciar sesión**, sin ventana (cuenta SYSTEM). Así la app ve el PC encendido aunque esté en la pantalla de bloqueo.
 - Pone el **icono de la bandeja** al iniciar sesión (estado, *Mostrar QR para la app*, abrir la carpeta de configuración, salir).

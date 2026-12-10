@@ -56,7 +56,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 PUERTO_POR_DEFECTO = 8765
 NOMBRE_APP = "PC Power"
 BROKER_POR_DEFECTO = "broker.hivemq.com"
@@ -348,11 +348,27 @@ class Manejador(BaseHTTPRequestHandler):
         threading.Timer(1.0, accion, args=(self.cfg,)).start()
 
 
+class ServidorExclusivo(ThreadingHTTPServer):
+    """
+    Servidor con el puerto en exclusiva. HTTPServer activa SO_REUSEADDR y en
+    Windows eso deja a un segundo proceso escuchar en el mismo puerto: el agente
+    de la bandeja creía ser el único, se conectaba también a la nube y cada
+    orden se ejecutaba dos veces.
+    """
+
+    allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def crear_servidor(cfg: dict) -> ThreadingHTTPServer | None:
     """Devuelve el servidor, o None si el puerto ya está en uso (otro agente activo)."""
     Manejador.cfg = cfg
     try:
-        srv = ThreadingHTTPServer(("0.0.0.0", int(cfg["port"])), Manejador)
+        srv = ServidorExclusivo(("0.0.0.0", int(cfg["port"])), Manejador)
         srv.daemon_threads = True
         return srv
     except OSError as e:
@@ -646,6 +662,21 @@ def ejecutar_bandeja(cfg: dict, ruta_config: Path, servidor: ThreadingHTTPServer
 # Arranque
 # ---------------------------------------------------------------------------
 
+def subir_prioridad() -> None:
+    """
+    Prioridad «por encima de lo normal»: al arrancar Windows compite con todo lo
+    que se abre a la vez y el agente debe responder cuanto antes.
+    """
+    if os.name != "nt":
+        return
+    try:
+        above_normal = 0x00008000
+        k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        k32.SetPriorityClass(k32.GetCurrentProcess(), above_normal)
+    except Exception as e:  # noqa: BLE001 (no es imprescindible)
+        log.warning("No se pudo subir la prioridad: %s", e)
+
+
 def configurar_log(ruta_config: Path) -> None:
     ruta_config.parent.mkdir(parents=True, exist_ok=True)
     manejador = RotatingFileHandler(ruta_config.parent / "agent.log", maxBytes=512_000,
@@ -677,10 +708,14 @@ def main() -> None:
         mostrar_qr(cfg, ruta)
         return
 
+    if args.service:
+        subir_prioridad()
     servidor = crear_servidor(cfg)
     nube = None
     if servidor:
-        log.info("%s %s escuchando en el puerto %s", NOMBRE_APP, VERSION, cfg["port"])
+        # Cuánto ha tardado desde que arrancó Windows: para vigilar el arranque.
+        log.info("%s %s escuchando en el puerto %s (Windows arrancó hace %s s)",
+                 NOMBRE_APP, VERSION, cfg["port"], segundos_encendido())
         threading.Thread(target=servidor.serve_forever, daemon=True).start()
         # Solo el proceso que tiene el puerto se conecta a la nube (no dos a la vez).
         nube = iniciar_nube(cfg)
