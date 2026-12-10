@@ -50,6 +50,8 @@ jobs:
           $st = Invoke-RestMethod http://127.0.0.1:8765/status
           $st | ConvertTo-Json
           if (-not $st.online) { throw 'El agente no responde' }
+          $prio = (Get-Process -Id $p.Id).PriorityClass
+          if ("$prio" -ne 'AboveNormal') { throw "Prioridad $prio, se esperaba AboveNormal" }
           $token = (Get-Content -Raw $cfg | ConvertFrom-Json).token
           $r = Invoke-RestMethod -Method Post http://127.0.0.1:8765/ping -Headers @{ Authorization = "Bearer $token" }
           if (-not $r.ok) { throw 'El token no funciona' }

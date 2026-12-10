@@ -672,7 +672,13 @@ def subir_prioridad() -> None:
     try:
         above_normal = 0x00008000
         k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
-        k32.SetPriorityClass(k32.GetCurrentProcess(), above_normal)
+        # En 64 bits el HANDLE es un puntero: sin declararlo, ctypes lo pasa como
+        # int de 32 bits y la llamada falla en silencio.
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        k32.SetPriorityClass.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+        k32.SetPriorityClass.restype = ctypes.c_int
+        if not k32.SetPriorityClass(k32.GetCurrentProcess(), above_normal):
+            log.warning("No se pudo subir la prioridad (error %s)", ctypes.GetLastError())
     except Exception as e:  # noqa: BLE001 (no es imprescindible)
         log.warning("No se pudo subir la prioridad: %s", e)
 
