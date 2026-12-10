@@ -63,14 +63,20 @@ data class PowerState(
     val confirmingOff: Boolean get() = confirmOffUntil > System.currentTimeMillis()
 
     /**
-     * Lo que suele tardar [key]: mediana de las últimas mediciones (null si no
-     * hay). La mediana no se deja arrastrar por un arranque raro.
+     * Mediana de las últimas mediciones de [key] (null si aún no hay ninguna).
+     * La mediana no se deja arrastrar por un arranque raro.
      */
-    fun typicalMs(key: String = timerKey): Long? {
+    fun measuredMs(key: String = timerKey): Long? {
         val xs = durations[key].orEmpty().takeLast(AVG_OF).sorted()
         if (xs.isEmpty()) return null
         return (xs[(xs.size - 1) / 2] + xs[xs.size / 2]) / 2
     }
+
+    /**
+     * Lo que suele tardar [key]: lo medido o, mientras no haya mediciones, la
+     * estimación inicial de [Timer.ESTIMATES].
+     */
+    fun typicalMs(key: String = timerKey): Long? = measuredMs(key) ?: Timer.ESTIMATES[key]
 
     /** La transición en curso se está cronometrando y se sabe lo que suele tardar. */
     private fun timedTypical(): Long? {
@@ -109,6 +115,19 @@ data class PowerState(
         const val OFF_CLOUD = "off_cloud"
 
         fun isOn(key: String) = key.startsWith("on")
+
+        /**
+         * Estimación para el primer uso, sacada de los registros del PC (10/12/2026):
+         * de que arranca Windows a que responde el agente, ~38 s (37–45), más la
+         * BIOS y, con Alexa, lo que tarda la rutina; de la orden de apagar a que el
+         * agente deja de responder, ~15–20 s. La primera medición real la sustituye.
+         */
+        val ESTIMATES = mapOf(
+            ON to 50_000L,
+            ON_ALEXA to 60_000L,
+            OFF to 17_000L,
+            OFF_CLOUD to 20_000L,
+        )
     }
 
     companion object {

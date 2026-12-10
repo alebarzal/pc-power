@@ -11,10 +11,15 @@ class PowerStateTest {
     private val starting = PowerState(transition = Transition.STARTING, timerStart = t0, timerKey = Timer.ON)
 
     @Test
-    fun sinMedicionesNoHayTemporizador() {
-        assertNull(starting.typicalMs())
-        assertNull(starting.timerProgress(t0 + 10_000))
-        assertNull(starting.timerRemainingS(t0 + 10_000))
+    fun sinMedicionesSeUsaLaEstimacion() {
+        assertNull(starting.measuredMs())
+        assertEquals(50_000L, starting.typicalMs())
+        assertEquals(0.2f, starting.timerProgress(t0 + 10_000)!!, 0.001f)
+        assertEquals(40L, starting.timerRemainingS(t0 + 10_000))
+        // En cuanto hay una medición real, manda ella.
+        assertEquals(42_000L, starting.withDuration(Timer.ON, 42_000).typicalMs())
+        // Una clave desconocida no tiene temporizador.
+        assertNull(starting.copy(timerKey = "otra").timerProgress(t0 + 10_000))
     }
 
     @Test

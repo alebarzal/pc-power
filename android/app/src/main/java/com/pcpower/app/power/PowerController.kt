@@ -66,7 +66,7 @@ object PowerController {
      * suele tardar más en arrancar (para no lanzar la rutina en cada arranque).
      */
     fun alexaFallbackDelay(s: PowerState): Long =
-        maxOf(ALEXA_FALLBACK_MS, minOf(MAX_ALEXA_FALLBACK_MS, (s.typicalMs(PowerState.Timer.ON) ?: 0) * 13 / 10))
+        maxOf(ALEXA_FALLBACK_MS, minOf(MAX_ALEXA_FALLBACK_MS, (s.measuredMs(PowerState.Timer.ON) ?: 0) * 13 / 10))
 
     /**
      * [via]: "local", "remoto" (Tailscale), "nube" (MQTT) o "" si nadie respondió.

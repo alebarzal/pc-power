@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.5.2",
+    "code": 10,
+    "date": "2026-12-10",
+    "items": [
+      "El temporizador funciona desde el primer encendido y apagado: mientras no haya mediciones parte de una estimación sacada de los registros del PC (unos 50 s para encender en casa, 60 s con Alexa, 17 s para apagar en casa y 20 s por internet). En cuanto mide un tiempo real, usa ese."
+    ]
+  },
+  {
     "version": "1.5.1",
     "code": 9,
     "date": "2026-12-10",
