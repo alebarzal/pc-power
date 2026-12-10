@@ -7,6 +7,8 @@ import android.graphics.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,6 +42,7 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import com.pcpower.app.data.ConfigRepository
+import com.pcpower.app.data.OffAction
 import com.pcpower.app.data.PcConfig
 import com.pcpower.app.data.PowerState
 import com.pcpower.app.data.StateStore
@@ -64,19 +67,28 @@ class PowerWidget : GlanceAppWidget() {
         provideContent {
             val state by StateStore.flow(context).collectAsState(initialState)
             val config by ConfigRepository.flow(context).collectAsState(initialConfig)
-            WidgetContent(state, config)
+            // Reloj del temporizador: mientras corre, el widget se redibuja cada segundo
+            // (el anillo avanza y cuenta atrás); el resto del tiempo no gasta nada.
+            val timed = state.transition != Transition.NONE && state.timerStart > 0 && state.timerKey.isNotEmpty()
+            val now by produceState(System.currentTimeMillis(), timed, state.timerStart) {
+                value = System.currentTimeMillis()
+                while (timed) {
+                    delay(1_000 - System.currentTimeMillis() % 1_000)
+                    value = System.currentTimeMillis()
+                }
+            }
+            WidgetContent(state, config, now)
         }
     }
 
     @Composable
-    private fun WidgetContent(state: PowerState, config: PcConfig) {
+    private fun WidgetContent(state: PowerState, config: PcConfig, now: Long) {
         val context = LocalContext.current
         val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val visual = WidgetVisual.of(state)
         // Temporizador de encendido/apagado. El widget no se anima: avanza cada vez
         // que se redibuja, que mientras tanto es cada ~3 s (cada comprobación).
-        val now = System.currentTimeMillis()
         val timerProgress = state.timerProgress(now)
         val timerLeft = state.timerRemainingS(now)
         val status = when {
@@ -93,7 +105,7 @@ class PowerWidget : GlanceAppWidget() {
         }
         val size = LocalSize.current
         if (size.width < 100.dp || size.height < 100.dp) {
-            IconContent(visual, dark, config, status, size.width, timerProgress, timerLeft)
+            IconContent(visual, dark, config, state, status, size.width, timerProgress, timerLeft)
             return
         }
         val textColor = ColorProvider(day = Color(0xFF2B3038), night = Color(0xFFE6E8EC))
@@ -115,7 +127,7 @@ class PowerWidget : GlanceAppWidget() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Image(
-                provider = ImageProvider(renderButton(context, visual, dark, timerProgress)),
+                provider = ImageProvider(renderButton(context, visual, dark, timerProgress, timerLeft)),
                 contentDescription = "Botón de encendido: $status",
                 modifier = GlanceModifier.size(92.dp),
             )
@@ -137,20 +149,12 @@ class PowerWidget : GlanceAppWidget() {
     /** Versión 1x1: botón redondo como un icono y una línea de texto como su nombre. */
     @Composable
     private fun IconContent(
-        visual: WidgetVisual, dark: Boolean, config: PcConfig, status: String, width: Dp,
+        visual: WidgetVisual, dark: Boolean, config: PcConfig, state: PowerState, status: String, width: Dp,
         timerProgress: Float?, timerLeft: Long?,
     ) {
         val context = LocalContext.current
         // Texto corto, en blanco como los nombres de las apps del escritorio.
-        val label = when {
-            !config.isConfigured -> "PC Power"
-            visual == WidgetVisual.CONFIRM -> "¿Apagar?"
-            (visual == WidgetVisual.BUSY_ON || visual == WidgetVisual.BUSY_OFF) && timerLeft != null && timerLeft > 0 ->
-                "Faltan ~${timerLeft} s"
-            visual == WidgetVisual.BUSY_ON -> "Encendiendo…"
-            visual == WidgetVisual.BUSY_OFF -> config.offAction.progress
-            else -> status
-        }
+        val label = iconLabel(visual, config, state, timerLeft)
         // Del tamaño de los iconos de las apps: ~3/4 del ancho de la celda. Se calcula
         // por el ancho porque algunos launchers (One UI) informan de un alto menor que
         // el real y el icono quedaba pequeño; la celda siempre tiene sitio para el nombre.
@@ -163,7 +167,7 @@ class PowerWidget : GlanceAppWidget() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Image(
-                provider = ImageProvider(renderIcon(context, visual, dark, timerProgress)),
+                provider = ImageProvider(renderIcon(context, visual, dark, timerProgress, timerLeft)),
                 contentDescription = "${config.displayName}: $status",
                 modifier = GlanceModifier.size(iconSize),
             )
@@ -177,6 +181,28 @@ class PowerWidget : GlanceAppWidget() {
                     textAlign = TextAlign.Center,
                 ),
             )
+        }
+    }
+
+    /** Nombre bajo el icono 1x1: como mucho ~9 letras, o el launcher lo corta. */
+    internal fun iconLabel(visual: WidgetVisual, config: PcConfig, state: PowerState, left: Long?): String {
+        val busy = visual == WidgetVisual.BUSY_ON || visual == WidgetVisual.BUSY_OFF
+        return when {
+            !config.isConfigured -> "PC Power"
+            visual == WidgetVisual.CONFIRM -> "¿Apagar?"
+            visual == WidgetVisual.CHECKING -> "Mirando…"
+            busy && left == 0L -> "Tardando…"
+            visual == WidgetVisual.BUSY_ON -> "Arranca…"
+            visual == WidgetVisual.BUSY_OFF -> when (config.offAction) {
+                OffAction.SHUTDOWN -> "Apagando…"
+                OffAction.SLEEP -> "Suspende…"
+                OffAction.HIBERNATE -> "Hiberna…"
+            }
+            state.error != null -> "Error"
+            state.online == true -> "Encendido"
+            state.online == false && state.away -> "Fuera"
+            state.online == false -> "Apagado"
+            else -> "PC Power"
         }
     }
 
@@ -196,14 +222,14 @@ class PowerWidget : GlanceAppWidget() {
     }
 
     /** Pinta la imagen del botón con el mismo dibujo que la app. */
-    private fun renderButton(context: Context, visual: WidgetVisual, dark: Boolean, boot: Float?): Bitmap {
+    private fun renderButton(context: Context, visual: WidgetVisual, dark: Boolean, boot: Float?, left: Long?): Bitmap {
         val u = context.resources.displayMetrics.density * 0.42f
         val radius = 70 * u
         val half = radius + NeuRenderer.MARGIN_DP * u
         val size = (half * 2).toInt()
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val pal = if (dark) NeuRenderer.Dark else NeuRenderer.Light
-        NeuRenderer.draw(Canvas(bmp), half, half, radius, u, params(visual, pal, boot), pal)
+        NeuRenderer.draw(Canvas(bmp), half, half, radius, u, params(visual, pal, boot, left), pal)
         return bmp
     }
 
@@ -211,7 +237,7 @@ class PowerWidget : GlanceAppWidget() {
      * El botón sobre un fondo de esquinas redondeadas, como el icono de una app,
      * y ocupando casi todo el icono.
      */
-    private fun renderIcon(context: Context, visual: WidgetVisual, dark: Boolean, boot: Float?): Bitmap {
+    private fun renderIcon(context: Context, visual: WidgetVisual, dark: Boolean, boot: Float?, left: Long?): Bitmap {
         // Resolución suficiente para el icono más grande (80dp).
         val u = context.resources.displayMetrics.density * 0.5f
         val radius = 70 * u
@@ -230,19 +256,22 @@ class PowerWidget : GlanceAppWidget() {
             addRoundRect(rect, corner, corner, android.graphics.Path.Direction.CW)
         }
         canvas.clipPath(clip)
-        NeuRenderer.draw(canvas, half, half, radius, u, params(visual, pal, boot), pal)
+        NeuRenderer.draw(canvas, half, half, radius, u, params(visual, pal, boot, left), pal)
         return bmp
     }
 
-    private fun params(visual: WidgetVisual, pal: NeuRenderer.Palette, boot: Float?): NeuRenderer.Params {
-        // Con duración conocida, el anillo se llena como temporizador en vez del arco fijo.
-        if (visual == WidgetVisual.BUSY_ON && boot != null) {
-            return NeuRenderer.Params(depth = 1f, scale = 0.94f, glow = 0.35f, timerProgress = boot,
-                busyColor = pal.green, busyAlpha = if (boot < 1f) 1f else 0.6f)
-        }
-        if (visual == WidgetVisual.BUSY_OFF && boot != null) {
-            return NeuRenderer.Params(depth = 0.3f, scale = 0.97f, glow = 0.2f, timerProgress = boot,
-                busyColor = pal.amber, busyAlpha = if (boot < 1f) 1f else 0.6f)
+    private fun params(visual: WidgetVisual, pal: NeuRenderer.Palette, boot: Float?, left: Long?): NeuRenderer.Params {
+        // Con duración conocida, el anillo se llena como temporizador en vez del arco fijo
+        // y en el centro se ven los segundos que faltan. Si tarda más de lo normal, el
+        // anillo lleno parpadea (el widget se redibuja cada segundo mientras tanto).
+        if ((visual == WidgetVisual.BUSY_ON || visual == WidgetVisual.BUSY_OFF) && boot != null) {
+            val on = visual == WidgetVisual.BUSY_ON
+            val blink = if (boot < 1f) 1f else if ((System.currentTimeMillis() / 1000) % 2 == 0L) 1f else 0.35f
+            return NeuRenderer.Params(
+                depth = if (on) 1f else 0.3f, scale = if (on) 0.94f else 0.97f, glow = 0f,
+                timerProgress = boot, busyColor = if (on) pal.green else pal.amber, busyAlpha = blink,
+                centerText = left?.takeIf { it > 0 }?.toString(),
+            )
         }
         return when (visual) {
             WidgetVisual.OFF -> NeuRenderer.Params()

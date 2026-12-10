@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Aviso al terminar de encenderse o apagarse el PC -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Actualizar la app desde dentro (Android pide confirmación al usuario) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 

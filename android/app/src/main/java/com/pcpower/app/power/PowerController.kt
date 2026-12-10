@@ -121,6 +121,7 @@ object PowerController {
         val online = p.status != null
         // Fuera de casa y sin ninguna fuente que sepa el estado: desconocido.
         val away = !online && !p.cloudOffline && !isAtHome(context, cfg)
+        var event: PowerNotifier.Event? = null
         val state = StateStore.update(context) { s ->
             var n = s.copy(
                 online = online,
@@ -146,10 +147,36 @@ object PowerController {
             }
             if (n.transition != Transition.STARTING) n = n.copy(alexaFallback = false)
             n = stopwatch(s, n, online, now)
+            // Dentro de la actualización atómica: si la app y el worker comprueban a
+            // la vez, solo uno ve el cambio y avisa una sola vez.
+            event = eventFor(s, n, online, now)
             n
         }
         notifyViews(context)
+        event?.let {
+            val watching = it is PowerNotifier.Event.Failed && state.timerStart > 0 && state.timerKey.isNotEmpty()
+            PowerNotifier.notify(context, it, cfg.displayName, cfg.offAction, watching)
+        }
         return state
+    }
+
+    /**
+     * Qué avisar tras una comprobación: la transición ha terminado (bien o mal), o
+     * el PC ha llegado tarde, después de haberla dado por fallida.
+     */
+    internal fun eventFor(old: PowerState, new: PowerState, online: Boolean, now: Long): PowerNotifier.Event? {
+        val took = if (old.timerStart > 0 && old.timerKey.isNotEmpty()) now - old.timerStart else null
+        return when {
+            old.transition == Transition.STARTING && new.transition == Transition.NONE ->
+                if (online) PowerNotifier.Event.Done(true, took) else PowerNotifier.Event.Failed(true)
+            old.transition == Transition.STOPPING && new.transition == Transition.NONE ->
+                if (!online) PowerNotifier.Event.Done(false, took) else PowerNotifier.Event.Failed(false)
+            old.transition == Transition.NONE && took != null && new.timerStart == 0L &&
+                (old.error == FAIL_ON || old.error == FAIL_OFF) &&
+                PowerState.Timer.isOn(old.timerKey) == online ->
+                PowerNotifier.Event.Done(online, took)
+            else -> null
+        }
     }
 
     /**

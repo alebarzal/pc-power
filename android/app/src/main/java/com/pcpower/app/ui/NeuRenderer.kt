@@ -54,6 +54,11 @@ object NeuRenderer {
          * anillo se va llenando en [busyColor] (con [busyAlpha]). null = sin temporizador.
          */
         val timerProgress: Float? = null,
+        /**
+         * Texto en el centro en lugar del símbolo ⏻ (p. ej. los segundos que faltan),
+         * en [busyColor]. null = símbolo.
+         */
+        val centerText: String? = null,
         /** 0..1 progreso de "mantener para apagar". */
         val hold: Float = 0f,
         val holdColor: Int = 0,
@@ -99,11 +104,26 @@ object NeuRenderer {
         }
         p.timerProgress?.let { prog ->
             val sweep = 360f * prog.coerceIn(0f, 1f)
+            paint.strokeWidth = 7 * u
+            // Pista tenue: se ve cuánto falta por llenar.
+            paint.color = alpha(p.busyColor, 0.18f)
+            c.drawCircle(cx, cy, ringR, paint)
             paint.color = alpha(p.busyColor, p.busyAlpha)
             paint.setShadowLayer(10 * u, 0f, 0f, alpha(p.busyColor, p.busyAlpha * 0.8f))
             // Un punto al empezar, para que se vea que el temporizador está en marcha.
             c.drawArc(oval, -90f, sweep.coerceAtLeast(1f), false, paint)
             paint.clearShadowLayer()
+            // Cabeza del arco: un punto brillante que marca por dónde va.
+            if (prog < 1f) {
+                val a = Math.toRadians((sweep - 90f).toDouble())
+                paint.style = Paint.Style.FILL
+                paint.color = alpha(p.busyColor, p.busyAlpha)
+                paint.setShadowLayer(8 * u, 0f, 0f, p.busyColor)
+                c.drawCircle(cx + ringR * Math.cos(a).toFloat(), cy + ringR * Math.sin(a).toFloat(), 5.5f * u, paint)
+                paint.clearShadowLayer()
+                paint.style = Paint.Style.STROKE
+            }
+            paint.strokeWidth = 5 * u
         }
         if (p.hold > 0.001f) {
             paint.color = p.holdColor
@@ -152,6 +172,19 @@ object NeuRenderer {
             c.drawCircle(cx, cy, r + sw / 2, paint)
             paint.clearShadowLayer()
             c.restore()
+        }
+
+        p.centerText?.let { text ->
+            paint.style = Paint.Style.FILL
+            paint.textAlign = Paint.Align.CENTER
+            paint.typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+            paint.textSize = r * (if (text.length <= 2) 0.78f else 0.6f)
+            paint.color = alpha(p.busyColor, p.busyAlpha)
+            paint.setShadowLayer(8 * u, 0f, 0f, alpha(p.busyColor, 0.6f))
+            c.drawText(text, cx, cy - (paint.descent() + paint.ascent()) / 2, paint)
+            paint.clearShadowLayer()
+            paint.typeface = null
+            return
         }
 
         // --- Símbolo ⏻ ---

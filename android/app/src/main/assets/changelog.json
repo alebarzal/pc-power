@@ -1,5 +1,16 @@
 [
   {
+    "version": "1.6.0",
+    "code": 11,
+    "date": "2026-12-10",
+    "items": [
+      "Aviso al terminar: una notificación te dice cuándo el PC se ha encendido o apagado y cuánto ha tardado. Si no lo consigue, también te avisa, y si arranca más tarde lo vuelve a avisar. La primera vez la app pide permiso para notificar.",
+      "Widget más claro mientras se enciende o se apaga: los segundos que faltan se ven dentro del botón, el anillo avanza cada segundo sobre una pista tenue con un punto que marca por dónde va, y parpadea si tarda más de lo normal.",
+      "El texto bajo el widget pequeño ya no se corta: «Arranca…», «Apagando…», «Tardando…», «Encendido»…",
+      "En la app, el anillo del temporizador también tiene pista y punto de avance."
+    ]
+  },
+  {
     "version": "1.5.2",
     "code": 10,
     "date": "2026-12-10",
