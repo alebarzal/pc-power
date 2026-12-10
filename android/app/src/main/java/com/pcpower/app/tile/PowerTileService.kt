@@ -9,6 +9,7 @@ import com.pcpower.app.R
 import com.pcpower.app.data.ConfigRepository
 import com.pcpower.app.data.StateStore
 import com.pcpower.app.data.Transition
+import com.pcpower.app.data.formatSeconds
 import com.pcpower.app.power.PowerController
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
@@ -40,7 +41,8 @@ class PowerTileService : TileService() {
                     else -> Tile.STATE_INACTIVE
                 }
                 val sub = when {
-                    st.transition == Transition.STARTING -> "Encendiendo…"
+                    st.transition == Transition.STARTING -> st.bootRemainingS()
+                        ?.takeIf { it > 0 }?.let { "Encendiendo… ~${formatSeconds(it)}" } ?: "Encendiendo…"
                     st.transition == Transition.STOPPING -> cfg.offAction.progress
                     st.checking -> "Comprobando…"
                     st.online == true && st.confirmingOff -> "¿Apagar? Toca otra vez"

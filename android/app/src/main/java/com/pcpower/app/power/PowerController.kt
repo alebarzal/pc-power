@@ -36,6 +36,8 @@ object PowerController {
     const val CONFIRM_WINDOW_MS = 5_000L
     /** Antigüedad a partir de la cual el estado guardado se comprueba antes de ofrecer apagar. */
     private const val STALE_MS = 60_000L
+    /** Por debajo de esto no es un arranque real (el PC ya estaba encendido). */
+    private const val MIN_BOOT_MS = 5_000L
 
     /**
      * [via]: "local", "remoto" (Tailscale), "nube" (MQTT) o "" si nadie respondió.
@@ -104,7 +106,13 @@ object PowerController {
             val expired = now - s.transitionStart > TIMEOUT_MS
             when (s.transition) {
                 Transition.STARTING -> when {
-                    online -> n = n.copy(transition = Transition.NONE, error = null)
+                    online -> {
+                        n = n.copy(transition = Transition.NONE, error = null, bootStart = 0)
+                        val took = now - s.bootStart
+                        if (s.bootStart > 0 && took in MIN_BOOT_MS..TIMEOUT_MS) {
+                            n = n.copy(bootTimes = (s.bootTimes + took).takeLast(PowerState.BOOT_KEEP))
+                        }
+                    }
                     expired -> n = n.copy(transition = Transition.NONE, error = "No se ha podido encender")
                 }
                 Transition.STOPPING -> when {
@@ -113,7 +121,7 @@ object PowerController {
                 }
                 Transition.NONE -> Unit
             }
-            if (n.transition != Transition.STARTING) n = n.copy(alexaFallback = false)
+            if (n.transition != Transition.STARTING) n = n.copy(alexaFallback = false, bootStart = 0)
             n
         }
         notifyViews(context)
@@ -131,7 +139,8 @@ object PowerController {
         if (System.currentTimeMillis() - s.transitionStart < ALEXA_FALLBACK_MS) return
         val cfg = ConfigRepository.get(context)
         StateStore.update(context) {
-            it.copy(alexaFallback = false, transitionStart = System.currentTimeMillis())
+            // El tiempo de este arranque ya no es el normal: no se mide.
+            it.copy(alexaFallback = false, transitionStart = System.currentTimeMillis(), bootStart = 0)
         }
         if (cfg.alexaUrl.isBlank()) return
         if (!AlexaTrigger.fire(cfg.alexaUrl)) {
@@ -284,10 +293,13 @@ object PowerController {
     }
 
     private suspend fun startTransition(context: Context, t: Transition) {
+        val now = System.currentTimeMillis()
         StateStore.update(context) {
             it.copy(
                 transition = t,
-                transitionStart = System.currentTimeMillis(),
+                transitionStart = now,
+                // Solo se mide el arranque si el PC constaba apagado.
+                bootStart = if (t == Transition.STARTING && it.online == false) now else 0,
                 lastAction = t,
                 error = null,
                 confirmOffUntil = 0,

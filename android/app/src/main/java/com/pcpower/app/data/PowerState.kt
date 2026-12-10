@@ -49,8 +49,50 @@ data class PowerState(
      * misma numeración que el de casa).
      */
     val alexaFallback: Boolean = false,
+    /**
+     * Inicio del arranque que se está midiendo (0 = no se mide: el PC no constaba
+     * apagado, o se ha recurrido al respaldo de Alexa y el tiempo no sería real).
+     */
+    val bootStart: Long = 0,
+    /** Últimos tiempos de arranque medidos, en ms (el más reciente al final). */
+    val bootTimes: List<Long> = emptyList(),
 ) {
     val confirmingOff: Boolean get() = confirmOffUntil > System.currentTimeMillis()
+
+    /** Lo que suele tardar en arrancar: media de las últimas mediciones (null si no hay). */
+    val bootAvgMs: Long?
+        get() = bootTimes.takeLast(BOOT_AVG_OF).takeIf { it.isNotEmpty() }?.average()?.toLong()
+
+    /**
+     * Encendiéndose y con media conocida: progreso 0..1 respecto a lo que suele
+     * tardar (puede pasar de 1 si tarda más de lo normal). Si no, null.
+     */
+    fun bootProgress(now: Long = System.currentTimeMillis()): Float? {
+        val avg = bootAvgMs ?: return null
+        if (transition != Transition.STARTING || bootStart == 0L || avg <= 0) return null
+        return ((now - bootStart).toFloat() / avg).coerceAtLeast(0f)
+    }
+
+    /** Segundos que faltan según la media (0 si ya se ha pasado), o null. */
+    fun bootRemainingS(now: Long = System.currentTimeMillis()): Long? {
+        val avg = bootAvgMs ?: return null
+        if (transition != Transition.STARTING || bootStart == 0L) return null
+        return ((bootStart + avg - now + 999) / 1000).coerceAtLeast(0)
+    }
+
+    companion object {
+        /** Mediciones que entran en la media. */
+        const val BOOT_AVG_OF = 5
+        /** Mediciones que se guardan. */
+        const val BOOT_KEEP = 10
+    }
+}
+
+/** "25 s", "1 min 10 s". */
+fun formatSeconds(s: Long): String = when {
+    s < 60 -> "$s s"
+    s % 60 == 0L -> "${s / 60} min"
+    else -> "${s / 60} min ${s % 60} s"
 }
 
 private val Context.stateStore by preferencesDataStore("power_state")

@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -59,6 +61,9 @@ fun PowerButton(
     onHint: (String) -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 210.dp,
+    /** Encendiéndose: inicio del arranque y lo que suele tardar (temporizador en el anillo). */
+    bootStart: Long = 0,
+    bootAvgMs: Long? = null,
 ) {
     val pal = LocalNeuPalette.current
     val view = LocalView.current
@@ -104,6 +109,17 @@ fun PowerButton(
     val pulse by infinite.animateFloat(
         0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "pulse",
     )
+
+    // Temporizador de arranque: el anillo se llena según lo que suele tardar el PC.
+    val timed = visual == ButtonVisual.STARTING && bootStart > 0 && bootAvgMs != null && bootAvgMs > 0
+    var bootProgress by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(timed, bootStart, bootAvgMs) {
+        if (!timed) return@LaunchedEffect
+        while (true) {
+            withFrameMillis { }
+            bootProgress = (System.currentTimeMillis() - bootStart).toFloat() / bootAvgMs!!
+        }
+    }
 
     // Si el estado cambia (p. ej. el apagado ya se ha enviado), limpiar el gesto.
     LaunchedEffect(visual) {
@@ -178,8 +194,10 @@ fun PowerButton(
             // depth sin recortar da el rebote del muelle en la escala
             scale = (1f - 0.06f * depth) * press,
             glow = glow.coerceIn(0f, 1f),
-            busyAngle = if (busy) angle - 90f else null,
-            busyAlpha = pulse,
+            busyAngle = if (busy && !timed) angle - 90f else null,
+            // Mientras va en plazo, fijo; si tarda más de lo normal, el anillo lleno late.
+            busyAlpha = if (timed && bootProgress < 1f) 1f else pulse,
+            bootProgress = if (timed) bootProgress else null,
             busyColor = if (visual == ButtonVisual.STOPPING) pal.amber
             else if (visual == ButtonVisual.UNKNOWN) pal.iconOff else pal.green,
             hold = hold.value,

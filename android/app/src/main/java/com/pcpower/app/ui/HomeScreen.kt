@@ -50,6 +50,7 @@ import com.pcpower.app.BuildConfig
 import com.pcpower.app.data.PcConfig
 import com.pcpower.app.data.PowerState
 import com.pcpower.app.data.Transition
+import com.pcpower.app.data.formatSeconds
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -128,6 +129,8 @@ fun HomeScreen(
                 onTurnOn = { if (config.isConfigured) onTurnOn() else onOpenSettings() },
                 onTurnOff = onTurnOff,
                 onHint = onHint,
+                bootStart = state.bootStart,
+                bootAvgMs = state.bootAvgMs,
             )
 
             Spacer(Modifier.height(20.dp))
@@ -146,7 +149,11 @@ fun HomeScreen(
                     state.away -> "Fuera de casa"
                     else -> "Apagado"
                 }
-                ButtonVisual.STARTING -> "Encendiendo…"
+                ButtonVisual.STARTING -> when (val left = state.bootRemainingS(now)) {
+                    null -> "Encendiendo…"
+                    0L -> "Encendiendo… tarda más de lo normal"
+                    else -> "Encendiendo… quedan ~${formatSeconds(left)}"
+                }
                 ButtonVisual.STOPPING -> config.offAction.progress
                 ButtonVisual.UNKNOWN -> "Comprobando…"
             }
@@ -163,6 +170,9 @@ fun HomeScreen(
             Spacer(Modifier.height(4.dp))
 
             val details = buildList {
+                if (visual == ButtonVisual.STARTING) state.bootAvgMs?.let {
+                    add("suele tardar ${formatSeconds((it + 500) / 1000)}")
+                }
                 if (state.lastChecked > 0) add("Comprobado ${ago(now - state.lastChecked)}")
                 if (state.online == true && state.uptime.isNotBlank()) add("encendido hace ${state.uptime}")
                 if (state.via == "remoto") add("vía Tailscale")
