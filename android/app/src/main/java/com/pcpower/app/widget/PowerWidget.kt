@@ -44,7 +44,7 @@ import com.pcpower.app.data.PcConfig
 import com.pcpower.app.data.PowerState
 import com.pcpower.app.data.StateStore
 import com.pcpower.app.data.Transition
-import com.pcpower.app.data.formatSeconds
+import com.pcpower.app.data.withCountdown
 import com.pcpower.app.power.PowerController
 import com.pcpower.app.ui.NeuRenderer
 import com.pcpower.app.work.RefreshWorker
@@ -74,21 +74,17 @@ class PowerWidget : GlanceAppWidget() {
         val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val visual = WidgetVisual.of(state)
-        // Temporizador de arranque. El widget no se anima: avanza cada vez que se
-        // redibuja, que mientras arranca es cada ~3 s (cada comprobación).
+        // Temporizador de encendido/apagado. El widget no se anima: avanza cada vez
+        // que se redibuja, que mientras tanto es cada ~3 s (cada comprobación).
         val now = System.currentTimeMillis()
-        val bootProgress = state.bootProgress(now)
-        val bootLeft = state.bootRemainingS(now)
+        val timerProgress = state.timerProgress(now)
+        val timerLeft = state.timerRemainingS(now)
         val status = when {
             !config.isConfigured -> "Toca para configurar"
             visual == WidgetVisual.CONFIRM -> "¿Apagar? Toca otra vez"
             visual == WidgetVisual.CHECKING -> "Comprobando…"
-            state.transition == Transition.STARTING -> when (bootLeft) {
-                null -> "Encendiendo…"
-                0L -> "Encendiendo… tarda más de lo normal"
-                else -> "Encendiendo… ~${formatSeconds(bootLeft)}"
-            }
-            state.transition == Transition.STOPPING -> config.offAction.progress
+            state.transition == Transition.STARTING -> withCountdown("Encendiendo…", timerLeft)
+            state.transition == Transition.STOPPING -> withCountdown(config.offAction.progress, timerLeft)
             state.error != null -> state.error
             state.online == true -> "Encendido"
             state.online == false && state.away -> "Fuera de casa"
@@ -97,7 +93,7 @@ class PowerWidget : GlanceAppWidget() {
         }
         val size = LocalSize.current
         if (size.width < 100.dp || size.height < 100.dp) {
-            IconContent(visual, dark, config, status, size.width, bootProgress, bootLeft)
+            IconContent(visual, dark, config, status, size.width, timerProgress, timerLeft)
             return
         }
         val textColor = ColorProvider(day = Color(0xFF2B3038), night = Color(0xFFE6E8EC))
@@ -119,7 +115,7 @@ class PowerWidget : GlanceAppWidget() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Image(
-                provider = ImageProvider(renderButton(context, visual, dark, bootProgress)),
+                provider = ImageProvider(renderButton(context, visual, dark, timerProgress)),
                 contentDescription = "Botón de encendido: $status",
                 modifier = GlanceModifier.size(92.dp),
             )
@@ -142,15 +138,17 @@ class PowerWidget : GlanceAppWidget() {
     @Composable
     private fun IconContent(
         visual: WidgetVisual, dark: Boolean, config: PcConfig, status: String, width: Dp,
-        bootProgress: Float?, bootLeft: Long?,
+        timerProgress: Float?, timerLeft: Long?,
     ) {
         val context = LocalContext.current
         // Texto corto, en blanco como los nombres de las apps del escritorio.
         val label = when {
             !config.isConfigured -> "PC Power"
             visual == WidgetVisual.CONFIRM -> "¿Apagar?"
-            visual == WidgetVisual.BUSY_ON && bootLeft != null && bootLeft > 0 -> "Faltan ~${bootLeft} s"
+            (visual == WidgetVisual.BUSY_ON || visual == WidgetVisual.BUSY_OFF) && timerLeft != null && timerLeft > 0 ->
+                "Faltan ~${timerLeft} s"
             visual == WidgetVisual.BUSY_ON -> "Encendiendo…"
+            visual == WidgetVisual.BUSY_OFF -> config.offAction.progress
             else -> status
         }
         // Del tamaño de los iconos de las apps: ~3/4 del ancho de la celda. Se calcula
@@ -165,7 +163,7 @@ class PowerWidget : GlanceAppWidget() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Image(
-                provider = ImageProvider(renderIcon(context, visual, dark, bootProgress)),
+                provider = ImageProvider(renderIcon(context, visual, dark, timerProgress)),
                 contentDescription = "${config.displayName}: $status",
                 modifier = GlanceModifier.size(iconSize),
             )
@@ -237,10 +235,14 @@ class PowerWidget : GlanceAppWidget() {
     }
 
     private fun params(visual: WidgetVisual, pal: NeuRenderer.Palette, boot: Float?): NeuRenderer.Params {
+        // Con duración conocida, el anillo se llena como temporizador en vez del arco fijo.
         if (visual == WidgetVisual.BUSY_ON && boot != null) {
-            // Con media conocida, el anillo se llena como temporizador en vez del arco fijo.
-            return NeuRenderer.Params(depth = 1f, scale = 0.94f, glow = 0.35f, bootProgress = boot,
+            return NeuRenderer.Params(depth = 1f, scale = 0.94f, glow = 0.35f, timerProgress = boot,
                 busyColor = pal.green, busyAlpha = if (boot < 1f) 1f else 0.6f)
+        }
+        if (visual == WidgetVisual.BUSY_OFF && boot != null) {
+            return NeuRenderer.Params(depth = 0.3f, scale = 0.97f, glow = 0.2f, timerProgress = boot,
+                busyColor = pal.amber, busyAlpha = if (boot < 1f) 1f else 0.6f)
         }
         return when (visual) {
             WidgetVisual.OFF -> NeuRenderer.Params()

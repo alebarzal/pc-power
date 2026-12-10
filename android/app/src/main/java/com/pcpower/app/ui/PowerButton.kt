@@ -61,9 +61,12 @@ fun PowerButton(
     onHint: (String) -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 210.dp,
-    /** Encendiéndose: inicio del arranque y lo que suele tardar (temporizador en el anillo). */
-    bootStart: Long = 0,
-    bootAvgMs: Long? = null,
+    /**
+     * Encendiéndose o apagándose: inicio de la orden y lo que suele tardar
+     * (temporizador en el anillo). typicalMs null = sin temporizador.
+     */
+    timerStart: Long = 0,
+    typicalMs: Long? = null,
 ) {
     val pal = LocalNeuPalette.current
     val view = LocalView.current
@@ -110,14 +113,16 @@ fun PowerButton(
         0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "pulse",
     )
 
-    // Temporizador de arranque: el anillo se llena según lo que suele tardar el PC.
-    val timed = visual == ButtonVisual.STARTING && bootStart > 0 && bootAvgMs != null && bootAvgMs > 0
-    var bootProgress by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(timed, bootStart, bootAvgMs) {
+    // Temporizador: el anillo se llena según lo que suele tardar el PC en
+    // encenderse (verde) o en apagarse (ámbar).
+    val timed = (visual == ButtonVisual.STARTING || visual == ButtonVisual.STOPPING) &&
+        timerStart > 0 && typicalMs != null && typicalMs > 0
+    var timerProgress by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(timed, timerStart, typicalMs) {
         if (!timed) return@LaunchedEffect
         while (true) {
             withFrameMillis { }
-            bootProgress = (System.currentTimeMillis() - bootStart).toFloat() / bootAvgMs!!
+            timerProgress = (System.currentTimeMillis() - timerStart).toFloat() / typicalMs!!
         }
     }
 
@@ -196,8 +201,8 @@ fun PowerButton(
             glow = glow.coerceIn(0f, 1f),
             busyAngle = if (busy && !timed) angle - 90f else null,
             // Mientras va en plazo, fijo; si tarda más de lo normal, el anillo lleno late.
-            busyAlpha = if (timed && bootProgress < 1f) 1f else pulse,
-            bootProgress = if (timed) bootProgress else null,
+            busyAlpha = if (timed && timerProgress < 1f) 1f else pulse,
+            timerProgress = if (timed) timerProgress else null,
             busyColor = if (visual == ButtonVisual.STOPPING) pal.amber
             else if (visual == ButtonVisual.UNKNOWN) pal.iconOff else pal.green,
             hold = hold.value,

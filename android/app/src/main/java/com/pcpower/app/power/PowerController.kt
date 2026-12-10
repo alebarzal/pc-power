@@ -32,12 +32,41 @@ import kotlinx.coroutines.coroutineScope
 object PowerController {
     /** Tiempo máximo para confirmar que el PC se ha encendido o apagado. */
     const val TIMEOUT_MS = 90_000L
+    /**
+     * Encendiendo con Alexa: la rutina, el arranque de la BIOS y Windows y la
+     * conexión del agente a la nube pasan con facilidad de 90 s.
+     */
+    const val TIMEOUT_ALEXA_MS = 180_000L
+    /**
+     * Hasta cuándo se sigue cronometrando una transición (también después de
+     * darla por fallida: si el PC acaba respondiendo, el tiempo cuenta igual).
+     */
+    const val MAX_MEASURE_MS = 240_000L
     /** Tiempo que el widget/tile espera el segundo toque para apagar. */
     const val CONFIRM_WINDOW_MS = 5_000L
     /** Antigüedad a partir de la cual el estado guardado se comprueba antes de ofrecer apagar. */
     private const val STALE_MS = 60_000L
     /** Por debajo de esto no es un arranque real (el PC ya estaba encendido). */
-    private const val MIN_BOOT_MS = 5_000L
+    private const val MIN_BOOT_MS = 10_000L
+    /** Por debajo de esto no es un apagado real. */
+    private const val MIN_OFF_MS = 3_000L
+    /** Tope del respaldo de Alexa cuando el PC suele tardar en arrancar. */
+    private const val MAX_ALEXA_FALLBACK_MS = 75_000L
+
+    private const val FAIL_ON = "No se ha podido encender"
+    private const val FAIL_OFF = "No se ha podido apagar"
+
+    /** Plazo para dar por fallida la transición en curso. */
+    fun timeoutFor(s: PowerState): Long =
+        if (s.transition == Transition.STARTING && s.timerKey == PowerState.Timer.ON_ALEXA) TIMEOUT_ALEXA_MS
+        else TIMEOUT_MS
+
+    /**
+     * Espera antes de recurrir a Alexa tras un Wake-on-LAN: 30 s, o más si el PC
+     * suele tardar más en arrancar (para no lanzar la rutina en cada arranque).
+     */
+    fun alexaFallbackDelay(s: PowerState): Long =
+        maxOf(ALEXA_FALLBACK_MS, minOf(MAX_ALEXA_FALLBACK_MS, (s.typicalMs(PowerState.Timer.ON) ?: 0) * 13 / 10))
 
     /**
      * [via]: "local", "remoto" (Tailscale), "nube" (MQTT) o "" si nadie respondió.
@@ -103,25 +132,20 @@ object PowerController {
                 agentVersion = p.status?.version ?: s.agentVersion,
                 via = p.via,
             )
-            val expired = now - s.transitionStart > TIMEOUT_MS
+            val expired = now - s.transitionStart > timeoutFor(s)
             when (s.transition) {
                 Transition.STARTING -> when {
-                    online -> {
-                        n = n.copy(transition = Transition.NONE, error = null, bootStart = 0)
-                        val took = now - s.bootStart
-                        if (s.bootStart > 0 && took in MIN_BOOT_MS..TIMEOUT_MS) {
-                            n = n.copy(bootTimes = (s.bootTimes + took).takeLast(PowerState.BOOT_KEEP))
-                        }
-                    }
-                    expired -> n = n.copy(transition = Transition.NONE, error = "No se ha podido encender")
+                    online -> n = n.copy(transition = Transition.NONE, error = null)
+                    expired -> n = n.copy(transition = Transition.NONE, error = FAIL_ON)
                 }
                 Transition.STOPPING -> when {
                     !online -> n = n.copy(transition = Transition.NONE, error = null)
-                    expired -> n = n.copy(transition = Transition.NONE, error = "No se ha podido apagar")
+                    expired -> n = n.copy(transition = Transition.NONE, error = FAIL_OFF)
                 }
                 Transition.NONE -> Unit
             }
-            if (n.transition != Transition.STARTING) n = n.copy(alexaFallback = false, bootStart = 0)
+            if (n.transition != Transition.STARTING) n = n.copy(alexaFallback = false)
+            n = stopwatch(s, n, online, now)
             n
         }
         notifyViews(context)
@@ -129,18 +153,39 @@ object PowerController {
     }
 
     /**
-     * Respaldo del encendido por Wake-on-LAN: si pasados [ALEXA_FALLBACK_MS] el PC
+     * Cronómetro de la última transición: al llegar el PC al estado buscado se
+     * guarda lo que ha tardado. Sigue en marcha aunque la transición se haya dado
+     * por fallida; si el PC acaba llegando, se anota y se quita el error.
+     */
+    internal fun stopwatch(old: PowerState, new: PowerState, online: Boolean, now: Long): PowerState {
+        if (old.timerStart == 0L || old.timerKey.isEmpty()) return new
+        val on = PowerState.Timer.isOn(old.timerKey)
+        val took = now - old.timerStart
+        if (on == online) {
+            var n = new.copy(timerStart = 0, timerKey = "")
+            if (took in (if (on) MIN_BOOT_MS else MIN_OFF_MS)..MAX_MEASURE_MS) {
+                n = n.withDuration(old.timerKey, took)
+            }
+            if (n.transition == Transition.NONE && n.error == (if (on) FAIL_ON else FAIL_OFF)) n = n.copy(error = null)
+            return n
+        }
+        return if (took > MAX_MEASURE_MS) new.copy(timerStart = 0, timerKey = "") else new
+    }
+
+    /**
+     * Respaldo del encendido por Wake-on-LAN: si pasados [alexaFallbackDelay] el PC
      * sigue sin arrancar, se lanza la rutina de Alexa (una sola vez) y se da otro
      * plazo completo para confirmarlo. Lo llama ConfirmWorker en cada vuelta.
      */
     suspend fun alexaFallbackIfDue(context: Context) {
         val s = StateStore.get(context)
         if (!s.alexaFallback || s.transition != Transition.STARTING) return
-        if (System.currentTimeMillis() - s.transitionStart < ALEXA_FALLBACK_MS) return
+        if (System.currentTimeMillis() - s.transitionStart < alexaFallbackDelay(s)) return
         val cfg = ConfigRepository.get(context)
         StateStore.update(context) {
-            // El tiempo de este arranque ya no es el normal: no se mide.
-            it.copy(alexaFallback = false, transitionStart = System.currentTimeMillis(), bootStart = 0)
+            // El cronómetro sigue: casi siempre el PC ya estaba arrancando y solo
+            // tardaba; si de verdad lo ha encendido Alexa, la mediana descarta el dato raro.
+            it.copy(alexaFallback = false, transitionStart = System.currentTimeMillis())
         }
         if (cfg.alexaUrl.isBlank()) return
         if (!AlexaTrigger.fire(cfg.alexaUrl)) {
@@ -176,6 +221,7 @@ object PowerController {
                 // ConfirmWorker probará también con Alexa.
                 StateStore.update(context) { it.copy(alexaFallback = true) }
             }
+            setTimerKey(context, PowerState.Timer.ON)
             ConfirmWorker.enqueue(context)
             return Result.success(Unit)
         }
@@ -185,6 +231,7 @@ object PowerController {
             if (!AlexaTrigger.fire(cfg.alexaUrl)) return fail(context, "Alexa no ha respondido")
             if (cfg.remoteHost.isNotBlank() || cfg.hasCloud) {
                 // Con Tailscale o la nube se puede confirmar que el PC arranca.
+                setTimerKey(context, PowerState.Timer.ON_ALEXA)
                 ConfirmWorker.enqueue(context)
                 return Result.success(Unit)
             }
@@ -212,6 +259,7 @@ object PowerController {
             // Fuera de casa: orden firmada por la nube.
             val action = cfg.offAction.path.removePrefix("/")
             return if (CloudClient.sendOrder(cfg.cloudBroker, cfg.cloudPort, cfg.cloudChannel, cfg.token, action)) {
+                setTimerKey(context, PowerState.Timer.OFF_CLOUD)
                 ConfirmWorker.enqueue(context)
                 Result.success(Unit)
             } else {
@@ -235,7 +283,11 @@ object PowerController {
         }
         val (host, port) = NetUtil.splitHostPort(p.host, cfg.port)
         return when (val r = AgentClient.post(host, port, cfg.offAction.path, cfg.token)) {
-            AgentResult.Ok -> { ConfirmWorker.enqueue(context); Result.success(Unit) }
+            AgentResult.Ok -> {
+                setTimerKey(context, PowerState.Timer.OFF)
+                ConfirmWorker.enqueue(context)
+                Result.success(Unit)
+            }
             AgentResult.Unauthorized -> fail(context, "Token incorrecto: vuelve a escanear el QR del agente")
             AgentResult.Unreachable -> fail(context, "No se ha podido contactar con el agente")
             is AgentResult.Refused -> fail(context, "El agente ha rechazado la orden (${r.reason})")
@@ -298,8 +350,10 @@ object PowerController {
             it.copy(
                 transition = t,
                 transitionStart = now,
-                // Solo se mide el arranque si el PC constaba apagado.
-                bootStart = if (t == Transition.STARTING && it.online == false) now else 0,
+                // Se cronometra desde el toque. El arranque, solo si no constaba
+                // encendido; qué se mide lo fija setTimerKey según la vía.
+                timerStart = if (t == Transition.STOPPING || it.online != true) now else 0,
+                timerKey = "",
                 lastAction = t,
                 error = null,
                 confirmOffUntil = 0,
@@ -307,6 +361,11 @@ object PowerController {
             )
         }
         notifyViews(context)
+    }
+
+    /** Fija qué se está cronometrando (la vía por la que se ha mandado la orden). */
+    private suspend fun setTimerKey(context: Context, key: String) {
+        StateStore.update(context) { if (it.timerStart > 0) it.copy(timerKey = key) else it }
     }
 
     private suspend fun fail(context: Context, message: String): Result<Unit> {

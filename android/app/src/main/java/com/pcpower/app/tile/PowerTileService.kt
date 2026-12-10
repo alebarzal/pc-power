@@ -41,9 +41,8 @@ class PowerTileService : TileService() {
                     else -> Tile.STATE_INACTIVE
                 }
                 val sub = when {
-                    st.transition == Transition.STARTING -> st.bootRemainingS()
-                        ?.takeIf { it > 0 }?.let { "Encendiendo… ~${formatSeconds(it)}" } ?: "Encendiendo…"
-                    st.transition == Transition.STOPPING -> cfg.offAction.progress
+                    st.transition == Transition.STARTING -> countdownShort("Encendiendo…", st.timerRemainingS())
+                    st.transition == Transition.STOPPING -> countdownShort(cfg.offAction.progress, st.timerRemainingS())
                     st.checking -> "Comprobando…"
                     st.online == true && st.confirmingOff -> "¿Apagar? Toca otra vez"
                     st.error != null -> st.error
@@ -70,3 +69,7 @@ class PowerTileService : TileService() {
         PcPowerApp.scope.launch { PowerController.quickTap(applicationContext) }
     }
 }
+
+/** Subtítulo corto del tile: "Encendiendo… ~25 s" (sin aviso de retraso, no cabe). */
+private fun countdownShort(base: String, left: Long?): String =
+    left?.takeIf { it > 0 }?.let { "$base ~${formatSeconds(it)}" } ?: base

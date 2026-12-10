@@ -51,6 +51,7 @@ import com.pcpower.app.data.PcConfig
 import com.pcpower.app.data.PowerState
 import com.pcpower.app.data.Transition
 import com.pcpower.app.data.formatSeconds
+import com.pcpower.app.data.withCountdown
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -129,8 +130,8 @@ fun HomeScreen(
                 onTurnOn = { if (config.isConfigured) onTurnOn() else onOpenSettings() },
                 onTurnOff = onTurnOff,
                 onHint = onHint,
-                bootStart = state.bootStart,
-                bootAvgMs = state.bootAvgMs,
+                timerStart = state.timerStart,
+                typicalMs = if (state.timerKey.isEmpty()) null else state.typicalMs(),
             )
 
             Spacer(Modifier.height(20.dp))
@@ -149,12 +150,8 @@ fun HomeScreen(
                     state.away -> "Fuera de casa"
                     else -> "Apagado"
                 }
-                ButtonVisual.STARTING -> when (val left = state.bootRemainingS(now)) {
-                    null -> "Encendiendo…"
-                    0L -> "Encendiendo… tarda más de lo normal"
-                    else -> "Encendiendo… quedan ~${formatSeconds(left)}"
-                }
-                ButtonVisual.STOPPING -> config.offAction.progress
+                ButtonVisual.STARTING -> withCountdown("Encendiendo…", state.timerRemainingS(now))
+                ButtonVisual.STOPPING -> withCountdown(config.offAction.progress, state.timerRemainingS(now))
                 ButtonVisual.UNKNOWN -> "Comprobando…"
             }
             val statusColor by animateColorAsState(
@@ -170,8 +167,10 @@ fun HomeScreen(
             Spacer(Modifier.height(4.dp))
 
             val details = buildList {
-                if (visual == ButtonVisual.STARTING) state.bootAvgMs?.let {
-                    add("suele tardar ${formatSeconds((it + 500) / 1000)}")
+                if (visual == ButtonVisual.STARTING || visual == ButtonVisual.STOPPING) {
+                    if (state.timerKey.isNotEmpty()) state.typicalMs()?.let {
+                        add("suele tardar ${formatSeconds((it + 500) / 1000)}")
+                    }
                 }
                 if (state.lastChecked > 0) add("Comprobado ${ago(now - state.lastChecked)}")
                 if (state.online == true && state.uptime.isNotBlank()) add("encendido hace ${state.uptime}")

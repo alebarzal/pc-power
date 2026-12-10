@@ -50,10 +50,10 @@ object NeuRenderer {
         val busyAlpha: Float = 1f,
         val busyColor: Int = 0,
         /**
-         * 0..1 progreso del arranque respecto a lo que suele tardar: el anillo se va
-         * llenando en [busyColor] (con [busyAlpha]). null = sin temporizador.
+         * 0..1 progreso del encendido o apagado respecto a lo que suele tardar: el
+         * anillo se va llenando en [busyColor] (con [busyAlpha]). null = sin temporizador.
          */
-        val bootProgress: Float? = null,
+        val timerProgress: Float? = null,
         /** 0..1 progreso de "mantener para apagar". */
         val hold: Float = 0f,
         val holdColor: Int = 0,
@@ -97,7 +97,7 @@ object NeuRenderer {
             c.drawArc(oval, angle, 110f, false, paint)
             paint.clearShadowLayer()
         }
-        p.bootProgress?.let { prog ->
+        p.timerProgress?.let { prog ->
             val sweep = 360f * prog.coerceIn(0f, 1f)
             paint.color = alpha(p.busyColor, p.busyAlpha)
             paint.setShadowLayer(10 * u, 0f, 0f, alpha(p.busyColor, p.busyAlpha * 0.8f))

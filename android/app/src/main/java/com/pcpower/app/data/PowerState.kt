@@ -50,42 +50,83 @@ data class PowerState(
      */
     val alexaFallback: Boolean = false,
     /**
-     * Inicio del arranque que se está midiendo (0 = no se mide: el PC no constaba
-     * apagado, o se ha recurrido al respaldo de Alexa y el tiempo no sería real).
+     * Inicio de la transición que se está cronometrando (0 = no se cronometra).
+     * Puede seguir en marcha tras agotarse el plazo de la transición: si el PC
+     * acaba respondiendo, el tiempo cuenta igual.
      */
-    val bootStart: Long = 0,
-    /** Últimos tiempos de arranque medidos, en ms (el más reciente al final). */
-    val bootTimes: List<Long> = emptyList(),
+    val timerStart: Long = 0,
+    /** Qué se cronometra: clave de [durations] (ver [Timer]). "" = nada. */
+    val timerKey: String = "",
+    /** Últimas duraciones medidas por tipo, en ms (la más reciente al final). */
+    val durations: Map<String, List<Long>> = emptyMap(),
 ) {
     val confirmingOff: Boolean get() = confirmOffUntil > System.currentTimeMillis()
 
-    /** Lo que suele tardar en arrancar: media de las últimas mediciones (null si no hay). */
-    val bootAvgMs: Long?
-        get() = bootTimes.takeLast(BOOT_AVG_OF).takeIf { it.isNotEmpty() }?.average()?.toLong()
-
     /**
-     * Encendiéndose y con media conocida: progreso 0..1 respecto a lo que suele
-     * tardar (puede pasar de 1 si tarda más de lo normal). Si no, null.
+     * Lo que suele tardar [key]: mediana de las últimas mediciones (null si no
+     * hay). La mediana no se deja arrastrar por un arranque raro.
      */
-    fun bootProgress(now: Long = System.currentTimeMillis()): Float? {
-        val avg = bootAvgMs ?: return null
-        if (transition != Transition.STARTING || bootStart == 0L || avg <= 0) return null
-        return ((now - bootStart).toFloat() / avg).coerceAtLeast(0f)
+    fun typicalMs(key: String = timerKey): Long? {
+        val xs = durations[key].orEmpty().takeLast(AVG_OF).sorted()
+        if (xs.isEmpty()) return null
+        return (xs[(xs.size - 1) / 2] + xs[xs.size / 2]) / 2
     }
 
-    /** Segundos que faltan según la media (0 si ya se ha pasado), o null. */
-    fun bootRemainingS(now: Long = System.currentTimeMillis()): Long? {
-        val avg = bootAvgMs ?: return null
-        if (transition != Transition.STARTING || bootStart == 0L) return null
-        return ((bootStart + avg - now + 999) / 1000).coerceAtLeast(0)
+    /** La transición en curso se está cronometrando y se sabe lo que suele tardar. */
+    private fun timedTypical(): Long? {
+        if (transition == Transition.NONE || timerStart == 0L || timerKey.isEmpty()) return null
+        return typicalMs()?.takeIf { it > 0 }
+    }
+
+    /**
+     * Encendiéndose o apagándose con duración conocida: progreso 0..1 respecto a
+     * lo que suele tardar (puede pasar de 1 si tarda más de lo normal). Si no, null.
+     */
+    fun timerProgress(now: Long = System.currentTimeMillis()): Float? {
+        val typ = timedTypical() ?: return null
+        return ((now - timerStart).toFloat() / typ).coerceAtLeast(0f)
+    }
+
+    /** Segundos que faltan según lo que suele tardar (0 si ya se ha pasado), o null. */
+    fun timerRemainingS(now: Long = System.currentTimeMillis()): Long? {
+        val typ = timedTypical() ?: return null
+        return ((timerStart + typ - now + 999) / 1000).coerceAtLeast(0)
+    }
+
+    /** Añade una medición a [key]. */
+    fun withDuration(key: String, ms: Long): PowerState =
+        copy(durations = durations + (key to (durations[key].orEmpty() + ms).takeLast(KEEP)))
+
+    /** Tipos de cronometraje: cada vía tarda distinto. */
+    object Timer {
+        /** Encender por Wake-on-LAN o relé. */
+        const val ON = "on"
+        /** Encender con la rutina de Alexa (fuera de casa). */
+        const val ON_ALEXA = "on_alexa"
+        /** Apagar por la red local o Tailscale. */
+        const val OFF = "off"
+        /** Apagar por la nube (incluye lo que tarda el broker en dar el PC por desconectado). */
+        const val OFF_CLOUD = "off_cloud"
+
+        fun isOn(key: String) = key.startsWith("on")
     }
 
     companion object {
-        /** Mediciones que entran en la media. */
-        const val BOOT_AVG_OF = 5
-        /** Mediciones que se guardan. */
-        const val BOOT_KEEP = 10
+        /** Mediciones que entran en la mediana. */
+        const val AVG_OF = 5
+        /** Mediciones que se guardan por tipo. */
+        const val KEEP = 10
     }
+}
+
+/**
+ * "Encendiendo… quedan ~25 s", "Encendiendo… tarda más de lo normal" o solo
+ * [base] si no hay cuenta atrás ([left] null).
+ */
+fun withCountdown(base: String, left: Long?): String = when (left) {
+    null -> base
+    0L -> "$base tarda más de lo normal"
+    else -> "$base quedan ~${formatSeconds(left)}"
 }
 
 /** "25 s", "1 min 10 s". */
