@@ -41,7 +41,7 @@ object PowerController {
      * Hasta cuándo se sigue cronometrando una transición (también después de
      * darla por fallida: si el PC acaba respondiendo, el tiempo cuenta igual).
      */
-    const val MAX_MEASURE_MS = 240_000L
+    const val MAX_MEASURE_MS = 300_000L
     /** Tiempo que el widget/tile espera el segundo toque para apagar. */
     const val CONFIRM_WINDOW_MS = 5_000L
     /** Antigüedad a partir de la cual el estado guardado se comprueba antes de ofrecer apagar. */
@@ -51,15 +51,26 @@ object PowerController {
     /** Por debajo de esto no es un apagado real. */
     private const val MIN_OFF_MS = 3_000L
     /** Tope del respaldo de Alexa cuando el PC suele tardar en arrancar. */
-    private const val MAX_ALEXA_FALLBACK_MS = 75_000L
+    const val MAX_ALEXA_FALLBACK_MS = 75_000L
 
     private const val FAIL_ON = "No se ha podido encender"
     private const val FAIL_OFF = "No se ha podido apagar"
 
     /** Plazo para dar por fallida la transición en curso. */
-    fun timeoutFor(s: PowerState): Long =
-        if (s.transition == Transition.STARTING && s.timerKey == PowerState.Timer.ON_ALEXA) TIMEOUT_ALEXA_MS
+    fun timeoutFor(s: PowerState): Long {
+        val base = if (s.transition == Transition.STARTING && (s.timerKey == PowerState.Timer.ON_ALEXA || s.alexaFired)) TIMEOUT_ALEXA_MS
         else TIMEOUT_MS
+        // Un PC que suele tardar en arrancar no se da por fallido antes del doble de lo normal.
+        val typical = if (s.timerKey.isEmpty()) null else s.typicalMs(s.timerKey)
+        return maxOf(base, minOf(MAX_MEASURE_MS, (typical ?: 0) * 2))
+    }
+
+    /**
+     * Hay que seguir comprobando: hay una transición en curso o, aunque se haya
+     * dado por fallida, el cronómetro sigue esperando a que el PC llegue tarde.
+     */
+    fun keepWatching(s: PowerState): Boolean =
+        s.transition != Transition.NONE || (s.timerStart > 0 && s.timerKey.isNotEmpty())
 
     /**
      * Espera antes de recurrir a Alexa tras un Wake-on-LAN: 30 s, o más si el PC
@@ -212,7 +223,7 @@ object PowerController {
         StateStore.update(context) {
             // El cronómetro sigue: casi siempre el PC ya estaba arrancando y solo
             // tardaba; si de verdad lo ha encendido Alexa, la mediana descarta el dato raro.
-            it.copy(alexaFallback = false, transitionStart = System.currentTimeMillis())
+            it.copy(alexaFallback = false, alexaFired = true, transitionStart = System.currentTimeMillis())
         }
         if (cfg.alexaUrl.isBlank()) return
         if (!AlexaTrigger.fire(cfg.alexaUrl)) {
@@ -385,6 +396,7 @@ object PowerController {
                 error = null,
                 confirmOffUntil = 0,
                 alexaFallback = false,
+                alexaFired = false,
             )
         }
         notifyViews(context)

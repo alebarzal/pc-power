@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.6.2",
+    "code": 13,
+    "date": "2026-12-11",
+    "items": [
+      "Si el PC tarda en arrancar y la app lo da por fallido, ahora de verdad sigue atenta: lo comprueba cada 5 s durante unos minutos y te avisa en cuanto se enciende, en vez de esperar a la comprobación de cada 15 minutos.",
+      "Encendiendo desde otro Wi-Fi: cuando el Wake-on-LAN no llega y entra Alexa, el plazo es el de Alexa (3 min) y no 90 s.",
+      "Si tu PC suele tardar más de lo normal en arrancar, el plazo se alarga al doble de lo que suele tardar."
+    ]
+  },
+  {
     "version": "1.6.1",
     "code": 12,
     "date": "2026-12-10",

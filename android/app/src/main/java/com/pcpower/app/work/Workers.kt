@@ -16,18 +16,21 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Tras pulsar encender/apagar, comprueba cada 3 s hasta confirmar el nuevo
- * estado (o hasta 90 s). Así el widget se actualiza aunque la app esté cerrada.
+ * estado. Así el widget se actualiza aunque la app esté cerrada. Si la
+ * transición se da por fallida, sigue mirando (cada 5 s) mientras corre el
+ * cronómetro, para avisar si el PC llega tarde ("Sigo atento").
  */
 class ConfirmWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val start = System.currentTimeMillis()
-        // Con el respaldo de Alexa el plazo vuelve a empezar al lanzarlo.
-        val limit = PowerController.TIMEOUT_MS + PowerController.ALEXA_FALLBACK_MS + 10_000
+        // Lo más largo: respaldo de Alexa + un plazo completo, o el cronómetro; con margen.
+        val limit = PowerController.MAX_ALEXA_FALLBACK_MS + PowerController.MAX_MEASURE_MS + 15_000
+        var s = StateStore.get(applicationContext)
         while (System.currentTimeMillis() - start < limit) {
-            delay(3_000)
+            delay(if (s.transition == Transition.NONE) 5_000 else 3_000)
             PowerController.alexaFallbackIfDue(applicationContext)
-            val s = PowerController.refresh(applicationContext)
-            if (s.transition == Transition.NONE) break
+            s = PowerController.refresh(applicationContext)
+            if (!PowerController.keepWatching(s)) break
         }
         return Result.success()
     }

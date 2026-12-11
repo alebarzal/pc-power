@@ -49,6 +49,8 @@ data class PowerState(
      * misma numeración que el de casa).
      */
     val alexaFallback: Boolean = false,
+    /** Ya se ha lanzado ese respaldo de Alexa: el arranque tiene el plazo de Alexa. */
+    val alexaFired: Boolean = false,
     /**
      * Inicio de la transición que se está cronometrando (0 = no se cronometra).
      * Puede seguir en marcha tras agotarse el plazo de la transición: si el PC

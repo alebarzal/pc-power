@@ -46,6 +46,27 @@ class NotifyTest {
     }
 
     @Test
+    fun sigueMirandoTrasDarloPorFallido() {
+        val failed = starting.copy(transition = Transition.NONE, error = "No se ha podido encender")
+        assertTrue(PowerController.keepWatching(failed))
+        assertTrue(PowerController.keepWatching(starting))
+        assertTrue(!PowerController.keepWatching(failed.copy(timerStart = 0, timerKey = "")))
+    }
+
+    @Test
+    fun trasLanzarAlexaElPlazoEsElDeAlexa() {
+        assertEquals(PowerController.TIMEOUT_ALEXA_MS, PowerController.timeoutFor(starting.copy(alexaFired = true)))
+        assertEquals(PowerController.TIMEOUT_ALEXA_MS, PowerController.timeoutFor(starting.copy(timerKey = Timer.ON_ALEXA)))
+    }
+
+    @Test
+    fun unPcLentoTieneMasPlazo() {
+        val slow = starting.copy(durations = mapOf(Timer.ON to listOf(70_000L, 70_000L, 70_000L)))
+        assertEquals(140_000L, PowerController.timeoutFor(slow))
+        assertEquals(PowerController.TIMEOUT_MS, PowerController.timeoutFor(starting.copy(durations = mapOf(Timer.ON to listOf(30_000L)))))
+    }
+
+    @Test
     fun textos() {
         assertEquals("PC encendido" to "Ha tardado 48 s",
             PowerNotifier.texts(Event.Done(true, 48_000), "PC", OffAction.SHUTDOWN, false))
